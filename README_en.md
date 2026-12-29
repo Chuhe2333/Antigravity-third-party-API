@@ -14,7 +14,7 @@
   <a href="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml">
     <img src="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
   </a>
-  <img src="https://img.shields.io/badge/Antigravity-2.33.0--2.43.1-111827?style=flat-square" alt="Antigravity 2.33.0-2.43.1">
+  <img src="https://img.shields.io/badge/Antigravity-Desktop-111827?style=flat-square" alt="Antigravity Desktop">
   <img src="https://img.shields.io/badge/TypeScript-Pure_TS-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.12.0">
   <a href="LICENSE">
@@ -51,7 +51,7 @@
 ### 1. Requirements
 
 - **Node.js `>= 22.12.0`**
-- Standalone **Antigravity Desktop** (`2.33.0`–`2.43.1`)
+- Standalone **Antigravity Desktop**
 - Close Antigravity and `language_server` completely before patching or restoring.
 
 ### 2. Clone, Build & Test

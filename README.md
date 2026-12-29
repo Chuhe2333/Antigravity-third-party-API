@@ -8,14 +8,14 @@
 
 <p>
   <strong>面向 Antigravity Desktop 的独立纯 TypeScript Hermes 同构第三方模型接入引擎</strong><br>
-  <em>Standalone Pure-TypeScript Hermes-Compatible Model Gateway &amp; Unified 5-Level Reasoning Router for Antigravity Desktop (2.33.0–2.43.1).</em>
+  <em>Standalone Pure-TypeScript Hermes-Compatible Model Gateway &amp; Unified 5-Level Reasoning Router for Antigravity Desktop.</em>
 </p>
 
 <p>
   <a href="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml">
     <img src="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
   </a>
-  <img src="https://img.shields.io/badge/Antigravity-2.33.0--2.43.1-111827?style=flat-square" alt="Antigravity 2.33.0-2.43.1">
+  <img src="https://img.shields.io/badge/Antigravity-Desktop-111827?style=flat-square" alt="Antigravity Desktop">
   <img src="https://img.shields.io/badge/TypeScript-Pure_TS-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.12.0">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-4B5563?style=flat-square" alt="Cross-Platform">
@@ -52,7 +52,7 @@
 
 ```mermaid
 flowchart TD
-    subgraph Client["Antigravity Desktop (2.33.0–2.43.1)"]
+    subgraph Client["Antigravity Desktop"]
         UI["渲染层两栏设置面板<br/>(src/customPreload.ts)"]
         IPC["主进程安全 IPC & 免重启热刷新<br/>(src/customIpc.ts · src/desktop.ts)"]
     end
@@ -90,7 +90,7 @@ flowchart TD
 ### 1. 环境要求
 
 - **Node.js `>= 22.12.0`**
-- 独立桌面版 **Antigravity Desktop**（已验证 `2.33.0`–`2.43.1`）
+- 独立桌面版 **Antigravity Desktop**
 - 执行注入或还原前，请先**完全关闭 Antigravity 客户端与 `language_server` 进程**
 
 > [!IMPORTANT]
