@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.0.1; leave empty to use v<package.json version>)'
+        required: false
+        type: string
+      prerelease:
+        description: 'Mark as prerelease'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build, package, and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            INPUT_TAG="${{ inputs.tag }}"
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
+            else
+              PKG_VER="$(node -p "require('./package.json').version")"
+              TAG="v${PKG_VER}"
+            fi
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.prerelease }}" = "true" ] || [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build and verify
+        run: |
+          npm run build
+          node --check scripts/deploy.mjs
+          node --check scripts/runtime-patch.mjs
+          node --check scripts/language-server-binary-patch.mjs
+          node --check scripts/doctor.mjs
+          node --check scripts/update-preflight.mjs
+          npm test
+          npm run lint
+
+      - name: Package release archives
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PKG_NAME="Antigravity-third-party-API-${TAG}"
+          STAGE_DIR="release-staging/${PKG_NAME}"
+          OUT_DIR="release-assets"
+
+          rm -rf release-staging "$OUT_DIR"
+          mkdir -p "$STAGE_DIR" "$OUT_DIR"
+
+          cp -r dist scripts src docs assets "$STAGE_DIR/"
+          cp package.json package-lock.json tsconfig.json \
+             deploy.ps1 deploy.sh repatch.bat \
+             .env.example README.md README_en.md LICENSE NOTICE \
+             "$STAGE_DIR/"
+          chmod +x "$STAGE_DIR/deploy.sh"
+
+          (cd release-staging && zip -rq "../${OUT_DIR}/${PKG_NAME}.zip" "${PKG_NAME}")
+          tar -czf "${OUT_DIR}/${PKG_NAME}.tar.gz" -C release-staging "${PKG_NAME}"
+
+          (cd "$OUT_DIR" && sha256sum "${PKG_NAME}.zip" "${PKG_NAME}.tar.gz" > SHA256SUMS.txt)
+          ls -lh "$OUT_DIR"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          PRERELEASE="${{ steps.meta.outputs.prerelease }}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" release-assets/* \
+              --title "Antigravity Third-Party API ${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
