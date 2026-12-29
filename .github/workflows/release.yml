@@ -92,3 +92,15 @@ jobs:
               --notes "$NOTES" \
               --latest
           fi
+
+      - name: Clean up legacy prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view prerelease >/dev/null 2>&1; then
+            gh release delete prerelease --yes --cleanup-tag || true
+          fi
+          if git ls-remote --tags origin refs/tags/prerelease | grep -q prerelease; then
+            git push origin :refs/tags/prerelease
+          fi
