@@ -41,47 +41,24 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Resolve release metadata
+      - name: Resolve release tag
         id: meta
         shell: bash
         run: |
-          PKG_VER="$(node -p "require('./package.json').version")"
-          echo "pkg_ver=${PKG_VER}" >> "$GITHUB_OUTPUT"
-
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            TAG="prerelease"
-            PRERELEASE="true"
-            IS_ROLLING="true"
-            TITLE="Antigravity Third-Party API (Prerelease)"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            INPUT_TAG="${{ inputs.tag }}"
-            if [ -n "$INPUT_TAG" ]; then
-              TAG="$INPUT_TAG"
-            else
-              TAG="v${PKG_VER}"
-            fi
-            IS_ROLLING="false"
-            TITLE="Antigravity Third-Party API ${TAG}"
-            if [ "${{ inputs.prerelease }}" = "true" ] || [[ "$TAG" == *-* ]]; then
-              PRERELEASE="true"
-            else
-              PRERELEASE="false"
-            fi
-          else
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
-            IS_ROLLING="false"
-            TITLE="Antigravity Third-Party API ${TAG}"
-            if [[ "$TAG" == *-* ]]; then
-              PRERELEASE="true"
-            else
-              PRERELEASE="false"
-            fi
+          else
+            PKG_VER="$(node -p "require('./package.json').version")"
+            TAG="v${PKG_VER}"
           fi
-
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
-          echo "is_rolling=${IS_ROLLING}" >> "$GITHUB_OUTPUT"
-          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.prerelease }}" = "true" ] || [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -121,46 +98,33 @@ jobs:
           (cd "$OUT_DIR" && sha256sum "${PKG_NAME}.zip" "${PKG_NAME}.tar.gz" > SHA256SUMS.txt)
           ls -lh "$OUT_DIR"
 
-      - name: Publish GitHub Release
+      - name: Publish or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           PRERELEASE="${{ steps.meta.outputs.prerelease }}"
-          IS_ROLLING="${{ steps.meta.outputs.is_rolling }}"
-          TITLE="${{ steps.meta.outputs.title }}"
-          PKG_VER="${{ steps.meta.outputs.pkg_ver }}"
 
-          if [ "$IS_ROLLING" = "true" ]; then
+          if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -f "$TAG" "$GITHUB_SHA"
             git push -f origin "refs/tags/$TAG"
+          fi
 
-            SHORT_SHA="${GITHUB_SHA::7}"
-            COMMIT_MSG="$(git log -1 --pretty=%s)"
-            NOTES="$(printf '自动构建自 `main` 分支最新提交。\n\n- **Commit**: `%s` — %s\n- **Version (`package.json`)**: `%s`\n- **Workflow Run**: %s/%s/actions/runs/%s' \
-              "$SHORT_SHA" "$COMMIT_MSG" "$PKG_VER" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")"
-
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" release-assets/* --clobber
-              gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --prerelease
-            else
-              gh release create "$TAG" release-assets/* \
-                --title "$TITLE" \
-                --notes "$NOTES" \
-                --prerelease
-            fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" \
+              --title "Antigravity Third-Party API ${TAG}" \
+              --notes "Automated build from \`${GITHUB_REF_NAME}\` (\`${GITHUB_SHA:0:7}\`)."
           else
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" release-assets/* --clobber
-            else
-              EXTRA_ARGS=()
-              if [ "$PRERELEASE" = "true" ]; then
-                EXTRA_ARGS+=(--prerelease)
-              fi
-              gh release create "$TAG" release-assets/* \
-                --title "$TITLE" \
-                --generate-notes \
-                "${EXTRA_ARGS[@]}"
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
             fi
+            gh release create "$TAG" release-assets/* \
+              --title "Antigravity Third-Party API ${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
           fi
