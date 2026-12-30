@@ -1,0 +1,7 @@
+{
+  "name": "antigravity-third-party-api",
+  "displayName": "Third-Party API 注入管理",
+  "version": "1.0.0",
+  "description": "在 Antigravity 2.0 侧边栏实时监测 Third-Party API 补丁状态（已注入 / 需重注 / 未注入 / 代理在线），支持一键重新注入、兼容性预检与原厂还原。",
+  "logo": "assets/logo.svg"
+}

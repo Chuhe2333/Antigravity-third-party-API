@@ -3,6 +3,10 @@ setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
 
+REM Ensure clean system Node.js environment (never inherit Electron sidecar flags)
+set "ELECTRON_RUN_AS_NODE="
+set "ELECTRON_NO_ASAR="
+
 set "PATCH_ARGS=%*"
 if "%~1"=="" set "PATCH_ARGS=--patch-language-server"
 
@@ -79,9 +83,24 @@ if "%IS_RESTORE%"=="0" (
 
 echo.
 echo [3/5] Closing running Antigravity and language_server processes...
+taskkill /IM Antigravity.exe >nul 2>&1
+set /a _AG_WAIT=0
+:WaitAntigravityClose
+tasklist /FI "IMAGENAME eq Antigravity.exe" 2>nul | find /I "Antigravity.exe" >nul
+if errorlevel 1 goto AntigravityClosed
+if %_AG_WAIT% GEQ 5 goto ForceCloseAntigravity
+set /a _AG_WAIT+=1
+timeout /t 1 /nobreak >nul
+goto WaitAntigravityClose
+:ForceCloseAntigravity
+echo [INFO] Antigravity did not exit gracefully within 5s; forcing close...
 taskkill /F /IM Antigravity.exe /T >nul 2>&1
-taskkill /F /IM language_server*.exe /T >nul 2>&1
-timeout /t 2 /nobreak >nul
+:AntigravityClosed
+tasklist /FI "IMAGENAME eq language_server.exe" 2>nul | find /I "language_server.exe" >nul
+if not errorlevel 1 (
+    taskkill /F /IM language_server*.exe /T >nul 2>&1
+)
+timeout /t 1 /nobreak >nul
 
 echo [4/5] Checking rollback guard and cleaning stale deploy.lock...
 for /d %%D in ("%LOCALAPPDATA%\Programs\Antigravity\resources\.antigravity-patch-*") do (
@@ -121,8 +140,11 @@ if "%IS_RESTORE%"=="1" (
 
 echo.
 echo Relaunching Antigravity...
-if exist "%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe" (
-    explorer.exe "%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe"
+set "AG_SHORTCUT=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Antigravity.lnk"
+if exist "%AG_SHORTCUT%" (
+    explorer.exe "%AG_SHORTCUT%"
+) else if exist "%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe" (
+    start "" "%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe" --remote-debugging-port=0
 ) else (
     echo [INFO] Antigravity.exe not found at default path; please launch it manually.
 )
