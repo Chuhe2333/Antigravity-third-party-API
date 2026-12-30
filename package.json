@@ -28,7 +28,9 @@
     "update:check": "node scripts/update-preflight.mjs check",
     "update:prepare": "node scripts/update-preflight.mjs prepare",
     "patch:check": "node scripts/deploy.mjs --check",
-    "patch:restore": "node scripts/deploy.mjs --restore"
+    "patch:restore": "node scripts/deploy.mjs --restore",
+    "ext:install": "node scripts/install-extension.mjs",
+    "ext:uninstall": "node scripts/install-extension.mjs --uninstall"
   },
   "dependencies": {
     "chrome-devtools-mcp": "^1.12.0",
