@@ -50,7 +50,7 @@
 
 ### One-Click Deploy (Recommended)
 
-Close **Antigravity Desktop** and `language_server` completely first. These scripts automatically install **Git** (when cloning remotely), **Node.js LTS** (matching `engines.node` in `package.json`, currently `>= 22.12.0`), dependencies, build if needed, and apply the patch:
+Close **Antigravity Desktop** and `language_server` completely first. No **Git** required — these scripts download the source archive directly, automatically install **Node.js LTS** (matching `engines.node` in `package.json`, currently `>= 22.12.0`), dependencies, build if needed, and apply the patch:
 
 **Windows (PowerShell):**
 

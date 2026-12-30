@@ -89,7 +89,7 @@ flowchart TD
 
 ### 一键部署（推荐）
 
-执行前请先**完全关闭 Antigravity Desktop 与 `language_server` 进程**。以下脚本会自动检测并安装缺失的 **Git**（远程拉取时）、**Node.js LTS**（按 `package.json` 的 `engines.node`，当前 `>= 22.12.0`）、项目依赖，并自动构建与注入补丁：
+执行前请先**完全关闭 Antigravity Desktop 与 `language_server` 进程**。无需预先安装 **Git**，以下脚本会自动下载源码包、检测并安装缺失的 **Node.js LTS**（按 `package.json` 的 `engines.node`，当前 `>= 22.12.0`）、项目依赖，并自动构建与注入补丁：
 
 **Windows（PowerShell）：**
 

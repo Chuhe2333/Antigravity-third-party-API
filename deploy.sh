@@ -4,8 +4,9 @@ set -euo pipefail
 # Antigravity Third-Party API - One-Click Installer (macOS / Linux)
 # Supports both local execution (./deploy.sh [args]) and remote one-liner:
 #   curl -fsSL https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.sh | bash
+# No Git required: downloads repo tarball directly when run remotely.
 
-REPO_URL="https://github.com/Chuhe2333/Antigravity-third-party-API.git"
+REPO_TAR_URL="https://github.com/Chuhe2333/Antigravity-third-party-API/archive/refs/heads/main.tar.gz"
 REPO_BRANCH="main"
 DEFAULT_INSTALL_DIR="${HOME}/.antigravity-third-party-api"
 
@@ -25,39 +26,19 @@ get_sudo_cmd() {
   fi
 }
 
-ensure_git_installed() {
-  if command -v git >/dev/null 2>&1; then
-    return 0
-  fi
-  echo "[INFO] 未检测到 Git，正在尝试自动安装..."
-  local os_name sudo_cmd
-  os_name="$(uname -s)"
-  sudo_cmd="$(get_sudo_cmd)"
-
-  if [ "$os_name" = "Darwin" ]; then
-    if command -v brew >/dev/null 2>&1; then
-      brew install git || true
-    fi
-    if ! command -v git >/dev/null 2>&1; then
-      echo "[ERROR] 请先安装 Xcode Command Line Tools（xcode-select --install）或 Homebrew 后重试。" >&2
-      exit 1
-    fi
-  elif [ "$os_name" = "Linux" ]; then
-    if command -v apt-get >/dev/null 2>&1; then
-      $sudo_cmd apt-get update -y && $sudo_cmd apt-get install -y git || true
-    elif command -v dnf >/dev/null 2>&1; then
-      $sudo_cmd dnf install -y git || true
-    elif command -v pacman >/dev/null 2>&1; then
-      $sudo_cmd pacman -Sy --noconfirm git || true
-    elif command -v apk >/dev/null 2>&1; then
-      $sudo_cmd apk add --no-cache git || true
-    fi
-  fi
-
-  if ! command -v git >/dev/null 2>&1; then
-    echo "[ERROR] 自动安装 Git 失败，请手动安装 Git 后重试。" >&2
+download_and_extract_repo() {
+  local target_dir="$1"
+  mkdir -p "$target_dir"
+  echo "[INFO] 正在下载源码包 $REPO_TAR_URL ..." >&2
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$REPO_TAR_URL" | tar -xzf - --strip-components=1 --exclude='.env' -C "$target_dir"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- "$REPO_TAR_URL" | tar -xzf - --strip-components=1 --exclude='.env' -C "$target_dir"
+  else
+    echo "[ERROR] 缺少 curl 或 wget，无法自动下载源码包。" >&2
     exit 1
   fi
+  echo "[OK] 源码已解压到 $target_dir" >&2
 }
 
 resolve_project_dir() {
@@ -71,16 +52,16 @@ resolve_project_dir() {
     pwd
     return 0
   fi
-  # 3. Remote curl | bash execution: clone or update repository
-  ensure_git_installed
-  if [ -d "$DEFAULT_INSTALL_DIR/.git" ]; then
+  # 3. Existing git checkout + git available -> fast-forward pull
+  if [ -d "$DEFAULT_INSTALL_DIR/.git" ] && command -v git >/dev/null 2>&1; then
     echo "[INFO] 正在更新现有仓库：$DEFAULT_INSTALL_DIR ..." >&2
     git -C "$DEFAULT_INSTALL_DIR" pull --ff-only origin "$REPO_BRANCH" || \
       echo "[WARN] git pull --ff-only 失败，继续使用本地现有版本。" >&2
-  else
-    echo "[INFO] 正在克隆仓库 $REPO_URL 到 $DEFAULT_INSTALL_DIR ..." >&2
-    git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" "$DEFAULT_INSTALL_DIR"
+    echo "$DEFAULT_INSTALL_DIR"
+    return 0
   fi
+  # 4. No Git required: download tar.gz archive directly
+  download_and_extract_repo "$DEFAULT_INSTALL_DIR"
   echo "$DEFAULT_INSTALL_DIR"
 }
 

@@ -1,10 +1,12 @@
 # Antigravity Third-Party API - One-Click Installer (Windows PowerShell)
 # Supports both local execution (.\deploy.ps1 [args]) and remote one-liner:
 #   irm https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.ps1 | iex
-# Close Antigravity first. Auto-installs Git (when cloning), Node.js LTS, dependencies, and builds if needed.
+# Close Antigravity first. No Git required: downloads repo ZIP directly when run remotely,
+# auto-installs Node.js LTS, dependencies, and builds if needed.
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl = 'https://github.com/Chuhe2333/Antigravity-third-party-API.git'
+$RepoArchiveUrl = 'https://github.com/Chuhe2333/Antigravity-third-party-API/archive/refs/heads/main.zip'
 $RepoBranch = 'main'
 $DefaultInstallDir = Join-Path $env:USERPROFILE '.antigravity-third-party-api'
 
@@ -17,12 +19,11 @@ function Refresh-SessionPath {
     $parts = @()
     if ($machinePath) { $parts += $machinePath }
     if ($userPath) { $parts += $userPath }
-    foreach ($dir in @('C:\Program Files\nodejs', 'C:\Program Files\Git\cmd')) {
-        if (Test-Path -LiteralPath $dir) {
-            $hasDir = ($parts -join ';').Split(';') | Where-Object { $_.TrimEnd('\') -ieq $dir }
-            if (-not $hasDir) {
-                $parts += $dir
-            }
+    $defaultNodeDir = 'C:\Program Files\nodejs'
+    if (Test-Path -LiteralPath $defaultNodeDir) {
+        $hasDir = ($parts -join ';').Split(';') | Where-Object { $_.TrimEnd('\') -ieq $defaultNodeDir }
+        if (-not $hasDir) {
+            $parts += $defaultNodeDir
         }
     }
     $env:Path = ($parts | Where-Object { $_ }) -join ';'
@@ -199,39 +200,49 @@ function Ensure-NodeInstalled {
     throw "Failed to automatically install Node.js >= v$minVersion with npm. Please install Node.js LTS manually from https://nodejs.org/ and re-run."
 }
 
-function Ensure-GitInstalled {
-    if (Get-Command git -ErrorAction SilentlyContinue) {
-        return
-    }
-    Write-Host '[INFO] Git not found. Attempting automatic installation...'
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        try {
-            & winget install --id Git.Git -e --source winget --accept-source-agreements --accept-package-agreements
-        } catch {
-            Write-Warning "winget Git install failed: $($_.Exception.Message)"
+function Download-And-ExtractRepo {
+    param([string]$TargetDir)
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    } catch {}
+
+    $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $zipPath = Join-Path $env:TEMP "antigravity-api-$stamp.zip"
+    $extractDir = Join-Path $env:TEMP "antigravity-api-extract-$stamp"
+
+    try {
+        Write-Host "[INFO] Downloading repository archive from $RepoArchiveUrl ..."
+        Invoke-WebRequest -Uri $RepoArchiveUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
+
+        Write-Host '[INFO] Extracting repository archive...'
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+
+        $innerDir = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
+        if (-not $innerDir) {
+            throw 'Downloaded archive does not contain an expected root directory.'
         }
-        Refresh-SessionPath
-        if (Get-Command git -ErrorAction SilentlyContinue) { return }
-    }
-    if (Get-Command choco -ErrorAction SilentlyContinue) {
-        try {
-            & choco install git -y
-        } catch {
-            Write-Warning "choco Git install failed: $($_.Exception.Message)"
+
+        if (-not (Test-Path -LiteralPath $TargetDir)) {
+            New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
         }
-        Refresh-SessionPath
-        if (Get-Command git -ErrorAction SilentlyContinue) { return }
-    }
-    if (Get-Command scoop -ErrorAction SilentlyContinue) {
-        try {
-            & scoop install git
-        } catch {
-            Write-Warning "scoop Git install failed: $($_.Exception.Message)"
+
+        # Copy files over TargetDir while preserving existing local .env and node_modules
+        Get-ChildItem -LiteralPath $innerDir.FullName -Force | ForEach-Object {
+            if ($_.Name -in @('.env', 'node_modules')) {
+                return
+            }
+            $dest = Join-Path $TargetDir $_.Name
+            Copy-Item -LiteralPath $_.FullName -Destination $dest -Recurse -Force
         }
-        Refresh-SessionPath
-        if (Get-Command git -ErrorAction SilentlyContinue) { return }
+        Write-Host "[OK] Repository ready at $TargetDir"
+    } finally {
+        if (Test-Path -LiteralPath $zipPath) {
+            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $extractDir) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
-    throw 'Git is required to clone the repository, and automatic installation failed. Please install Git from https://git-scm.com/ and re-run.'
 }
 
 function Resolve-ProjectDirectory {
@@ -244,21 +255,17 @@ function Resolve-ProjectDirectory {
     if ((Test-Path -LiteralPath (Join-Path $cwd 'package.json')) -and (Test-Path -LiteralPath (Join-Path $cwd 'scripts/deploy.mjs'))) {
         return $cwd
     }
-    # 3. Remote one-liner execution: clone or update repository
-    Ensure-GitInstalled
-    if (Test-Path -LiteralPath (Join-Path $DefaultInstallDir '.git')) {
-        Write-Host "[INFO] Updating existing repository at $DefaultInstallDir ..."
+    # 3. Existing git checkout + git available -> fast-forward pull
+    if ((Test-Path -LiteralPath (Join-Path $DefaultInstallDir '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Host "[INFO] Updating existing git checkout at $DefaultInstallDir ..."
         & git -C $DefaultInstallDir pull --ff-only origin $RepoBranch
         if ($LASTEXITCODE -ne 0) {
             Write-Warning 'git pull --ff-only failed; continuing with existing local checkout.'
         }
-    } else {
-        Write-Host "[INFO] Cloning $RepoUrl into $DefaultInstallDir ..."
-        & git clone --depth 1 --branch $RepoBranch $RepoUrl $DefaultInstallDir
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to clone repository from $RepoUrl."
-        }
+        return $DefaultInstallDir
     }
+    # 4. No Git required: download ZIP archive directly
+    Download-And-ExtractRepo -TargetDir $DefaultInstallDir
     return $DefaultInstallDir
 }
 
