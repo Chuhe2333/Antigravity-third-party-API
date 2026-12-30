@@ -250,10 +250,14 @@ cd "$PROJECT_DIR"
 ensure_node_installed "$PROJECT_DIR"
 
 IS_HELP_OR_RESTORE=0
+IS_CHECK_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --restore|--help|-h)
       IS_HELP_OR_RESTORE=1
+      ;;
+    --check)
+      IS_CHECK_ONLY=1
       ;;
   esac
 done
@@ -272,7 +276,17 @@ if [ "$IS_HELP_OR_RESTORE" -eq 0 ] && [ ! -f "dist/desktop.js" ]; then
 fi
 
 if [ "$#" -gt 0 ]; then
-  exec node "$PROJECT_DIR/scripts/deploy.mjs" "$@"
+  node "$PROJECT_DIR/scripts/deploy.mjs" "$@"
 else
-  exec node "$PROJECT_DIR/scripts/deploy.mjs" --patch-language-server
+  node "$PROJECT_DIR/scripts/deploy.mjs" --patch-language-server
+fi
+
+# Auto-install native Antigravity 2.0 plugin (copy mode avoids broken symlinks on archive re-extract)
+if [ "$IS_HELP_OR_RESTORE" -eq 0 ] && [ "$IS_CHECK_ONLY" -eq 0 ] && [ -f "$PROJECT_DIR/scripts/install-plugin.mjs" ]; then
+  echo "[INFO] 正在安装 Antigravity 2.0 原生插件（scripts/install-plugin.mjs --copy）..."
+  if node "$PROJECT_DIR/scripts/install-plugin.mjs" --copy; then
+    echo "[OK] Antigravity 2.0 原生插件已安装。"
+  else
+    echo "[WARN] 原生插件安装失败，可稍后手动运行: npm run plugin:install" >&2
+  fi
 fi

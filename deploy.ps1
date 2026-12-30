@@ -292,9 +292,13 @@ Ensure-NodeInstalled -ProjectDir $ProjectDir
 Push-Location $ProjectDir
 try {
     $isHelpOrRestore = $false
+    $isCheckOnly = $false
     foreach ($a in $ForwardArgs) {
         if ($a -in @('--restore', '--help', '-h')) {
             $isHelpOrRestore = $true
+        }
+        if ($a -eq '--check') {
+            $isCheckOnly = $true
         }
     }
 
@@ -339,6 +343,22 @@ try {
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         exit $exitCode
+    }
+
+    # Auto-install native Antigravity 2.0 plugin (copy mode avoids broken symlinks on archive re-extract)
+    $pluginScript = Join-Path $ProjectDir 'scripts/install-plugin.mjs'
+    if (-not $isHelpOrRestore -and -not $isCheckOnly -and (Test-Path -LiteralPath $pluginScript)) {
+        Write-Host '[INFO] Installing native Antigravity 2.0 plugin (scripts/install-plugin.mjs --copy)...'
+        try {
+            & $nodeExe $pluginScript '--copy' | Out-Host
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host '[OK] Native Antigravity 2.0 plugin installed.'
+            } else {
+                Write-Warning "Native plugin installation exited with code $LASTEXITCODE. You can install it later with: npm run plugin:install"
+            }
+        } catch {
+            Write-Warning "Native plugin installation failed: $($_.Exception.Message). You can install it later with: npm run plugin:install"
+        }
     }
 } finally {
     Pop-Location
