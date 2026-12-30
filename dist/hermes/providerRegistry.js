@@ -20,7 +20,7 @@ exports.compactModelName = compactModelName;
 exports.resolveShortProviderTag = resolveShortProviderTag;
 exports.formatCompactModelDisplayName = formatCompactModelDisplayName;
 exports.THINKING_LEVEL_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
-exports.DEFAULT_THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh'];
+exports.DEFAULT_THINKING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 exports.THINKING_LEVEL_SUFFIX = {
     low: 'Low',
     medium: 'Medium',

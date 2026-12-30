@@ -1154,6 +1154,8 @@ export function deleteCustomProvider(dataDirectory: string, scopeKey: string): v
   }
 }
 
+const DEFAULT_NATIVE_ROLES: readonly NativeModelRole[] = ['orchestrator', 'executor'];
+
 export interface ToggleModelInput {
   scopeKey: string;
   modelId: string;
@@ -1165,6 +1167,7 @@ export interface ToggleModelInput {
   supportsThinking?: boolean;
   supportsVision?: boolean;
   thinkingLevels?: ThinkingLevelKey[];
+  nativeRoles?: NativeModelRole[];
 }
 
 export function toggleProviderModel(dataDirectory: string, input: ToggleModelInput): ProviderUiState | undefined {
@@ -1229,12 +1232,19 @@ export function toggleProviderModel(dataDirectory: string, input: ToggleModelInp
     meta.thinking_levels = THINKING_LEVEL_ORDER.filter((l) => input.thinkingLevels!.includes(l));
     meta.supports_thinking = true;
   } else if (meta.thinking_levels === undefined && meta.reasoning_effort === undefined) {
-    // Option A default: discovered/selected thinking models auto-enable 4-level native submenu.
-    const shouldThink = input.supportsThinking ?? isThinkingModelCandidate(modelId, apiFormat);
-    if (shouldThink) {
-      meta.thinking_levels = [...DEFAULT_THINKING_LEVELS];
-      meta.supports_thinking = true;
-    }
+    // 默认全选 5 档思考等级（Low / Medium / High / Extra / Max）
+    meta.thinking_levels = [...DEFAULT_THINKING_LEVELS];
+    meta.supports_thinking = true;
+  }
+
+  if (input.nativeRoles !== undefined) {
+    delete meta.nativeRoles;
+    const normalizedRoles = normalizeNativeRoles(input.nativeRoles);
+    if (normalizedRoles.length > 0) meta.native_roles = normalizedRoles;
+    else delete meta.native_roles;
+  } else if (meta.native_roles === undefined && meta.nativeRoles === undefined) {
+    // 默认全选原生角色（Orchestrator / Executor）
+    meta.native_roles = [...DEFAULT_NATIVE_ROLES];
   }
 
   modelsMap[modelId] = meta;

@@ -9,7 +9,7 @@ export type HermesApiMode = 'chat_completions' | 'anthropic_messages' | 'codex_r
 export type ThinkingLevelKey = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export const THINKING_LEVEL_ORDER: readonly ThinkingLevelKey[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const DEFAULT_THINKING_LEVELS: readonly ThinkingLevelKey[] = ['low', 'medium', 'high', 'xhigh'];
+export const DEFAULT_THINKING_LEVELS: readonly ThinkingLevelKey[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const THINKING_LEVEL_SUFFIX: Record<ThinkingLevelKey, string> = {
   low: 'Low',
   medium: 'Medium',

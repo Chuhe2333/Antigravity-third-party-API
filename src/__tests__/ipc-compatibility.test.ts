@@ -361,7 +361,7 @@ describe('standalone Hermes addon', () => {
     expect(readFileSync(path.join(dataDir, '.env'), 'utf8')).toContain('XIAOMI_API_KEY=sk-xiaomi-secret-9876');
     expect(readFileSync(path.join(dataDir, 'hermes_models.yaml'), 'utf8')).not.toContain('sk-xiaomi-secret-9876');
 
-    // Toggle a thinking model -> Option A auto-expands to 4 native submenu variants + effortRoutes metadata
+    // Toggle a thinking model -> auto-expands to all 5 native submenu variants + effortRoutes metadata
     const toggled = (await fixture.invoke('hermes:toggle-model', {
       scopeKey: 'xiaomi',
       modelId: 'mimo-v2.6-pro',
@@ -393,12 +393,13 @@ describe('standalone Hermes addon', () => {
       effective: 'high',
       redirected: false,
     });
-    expect(toggled.status.models).toHaveLength(4);
+    expect(toggled.status.models).toHaveLength(5);
     expect(toggled.status.models.map((m) => [m.displayName, m.thinkingLevel])).toEqual([
       ['mimo-v2.6-pro (MiMo) (Low)', 1],
       ['mimo-v2.6-pro (MiMo) (Medium)', 2],
       ['mimo-v2.6-pro (MiMo) (High)', 3],
       ['mimo-v2.6-pro (MiMo) (XHigh)', 100],
+      ['mimo-v2.6-pro (MiMo) (Max)', 100],
     ]);
 
     // Rename without touching thinking levels, then reset back to default compact name
@@ -412,6 +413,7 @@ describe('standalone Hermes addon', () => {
       ['我的 MiMo Pro (Medium)', 2],
       ['我的 MiMo Pro (High)', 3],
       ['我的 MiMo Pro (XHigh)', 100],
+      ['我的 MiMo Pro (Max)', 100],
     ]);
 
     const resetName = (await fixture.invoke('hermes:update-model-thinking', {
@@ -424,16 +426,17 @@ describe('standalone Hermes addon', () => {
       'mimo-v2.6-pro (MiMo) (Medium)',
       'mimo-v2.6-pro (MiMo) (High)',
       'mimo-v2.6-pro (MiMo) (XHigh)',
+      'mimo-v2.6-pro (MiMo) (Max)',
     ]);
 
-    // Non-thinking model -> remains a single entry
+    // Newly added models default to all 5 thinking levels even when discovery reports supportsThinking: false
     const toggledPlain = (await fixture.invoke('hermes:toggle-model', {
       scopeKey: 'xiaomi',
       modelId: 'legacy-plain-chat',
       enabled: true,
       supportsThinking: false,
     })) as typeof toggled;
-    expect(toggledPlain.status.models).toHaveLength(5);
+    expect(toggledPlain.status.models).toHaveLength(10);
 
     // Switch thinking model to fixed -> single entry with fixed effort
     const fixedRes = (await fixture.invoke('hermes:update-model-thinking', {

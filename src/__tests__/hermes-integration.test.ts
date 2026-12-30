@@ -339,8 +339,8 @@ providers:
     );
     const snap = loadHermesModels(dir);
     expect(snap.warnings).toEqual([]);
-    // 4 + 4 + 1 + 1 = 10 models
-    expect(snap.models).toHaveLength(10);
+    // 4 + 5 + 1 + 1 = 11 models
+    expect(snap.models).toHaveLength(11);
 
     const proVariants = snap.models.filter((m) => m.externalModelName === 'mimo-v2.6-pro');
     expect(proVariants.map((m) => [m.displayName, m.reasoningEffort, m.nativeThinkingLevel])).toEqual([
@@ -351,7 +351,7 @@ providers:
     ]);
 
     const flashVariants = snap.models.filter((m) => m.externalModelName === 'mimo-v2.6-flash');
-    expect(flashVariants).toHaveLength(4);
+    expect(flashVariants).toHaveLength(5);
 
     const ultra = snap.models.find((m) => m.externalModelName === 'mimo-v2.6-pro-ultraspeed')!;
     expect(ultra.displayName).toBe('mimo-v2.6-pro-ultraspeed (MiMo)');
@@ -1226,11 +1226,11 @@ providers:
     toggleProviderModel(dir, { scopeKey: '我的中转站', modelId: 'shared-model', isCustom: true, enabled: true });
     toggleProviderModel(dir, { scopeKey: '另一个中转站', modelId: 'shared-model', isCustom: true, enabled: true });
     const loaded = loadHermesModels(dir);
-    expect(loaded.models).toHaveLength(2);
-    expect(loaded.models[0].name).not.toBe(loaded.models[1].name);
+    expect(loaded.models).toHaveLength(10);
+    expect(loaded.models[0].name).not.toBe(loaded.models[5].name);
     deleteCustomProvider(dir, '我的中转站');
     const afterDelete = loadHermesModels(dir);
-    expect(afterDelete.models).toHaveLength(1);
+    expect(afterDelete.models).toHaveLength(5);
     expect(afterDelete.models[0].apiKey).toBe('sk-relay2-bbbb');
 
     // Discovery short-circuits on 401 before trying alternate /models or static fallbacks

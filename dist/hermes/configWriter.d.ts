@@ -89,6 +89,7 @@ export interface ToggleModelInput {
     supportsThinking?: boolean;
     supportsVision?: boolean;
     thinkingLevels?: ThinkingLevelKey[];
+    nativeRoles?: NativeModelRole[];
 }
 export declare function toggleProviderModel(dataDirectory: string, input: ToggleModelInput): ProviderUiState | undefined;
 export interface UpdateModelThinkingInput {

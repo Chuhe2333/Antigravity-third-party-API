@@ -411,6 +411,10 @@ describe('native_roles configuration and Settings UI writer', () => {
     const directory = makeTempDir();
     toggleProviderModel(directory, { scopeKey: 'deepseek', modelId: 'deepseek-chat', enabled: true });
 
+    const initial = listProviderStates(directory).find((p) => p.scopeKey === 'deepseek');
+    expect(initial?.selectedModels[0]?.thinkingLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(initial?.selectedModels[0]?.nativeRoles).toEqual(['orchestrator', 'executor']);
+
     updateModelConfig(directory, {
       scopeKey: 'deepseek',
       modelKey: 'deepseek-chat',
