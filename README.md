@@ -87,9 +87,28 @@ flowchart TD
 
 ## 使用方式
 
+### 一键部署（推荐）
+
+执行前请先**完全关闭 Antigravity Desktop 与 `language_server` 进程**。以下脚本会自动检测并安装缺失的 **Git**（远程拉取时）、**Node.js LTS**（按 `package.json` 的 `engines.node`，当前 `>= 22.12.0`）、项目依赖，并自动构建与注入补丁：
+
+**Windows（PowerShell）：**
+
+```powershell
+irm https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.ps1 | iex
+```
+
+**macOS / Linux：**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.sh | bash
+```
+
+> [!TIP]
+> **本地运行**：已克隆仓库的用户，Windows 可直接双击 [`repatch.bat`](repatch.bat)（或运行 `.\deploy.ps1`），macOS / Linux 运行 `./deploy.sh`。缺少 Node.js LTS 或依赖时同样会自动安装并刷新当前终端环境。
+
 ### 1. 环境要求
 
-- **Node.js `>= 22.12.0`**
+- **Node.js `>= 22.12.0`**（部署脚本已支持缺失或版本过低时自动安装 LTS）
 - 独立桌面版 **Antigravity Desktop**
 - 执行注入或还原前，请先**完全关闭 Antigravity 客户端与 `language_server` 进程**
 

@@ -48,9 +48,28 @@
 
 ## Usage
 
+### One-Click Deploy (Recommended)
+
+Close **Antigravity Desktop** and `language_server` completely first. These scripts automatically install **Git** (when cloning remotely), **Node.js LTS** (matching `engines.node` in `package.json`, currently `>= 22.12.0`), dependencies, build if needed, and apply the patch:
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.ps1 | iex
+```
+
+**macOS / Linux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.sh | bash
+```
+
+> [!TIP]
+> **Local run**: If you already cloned the repo, Windows users can double-click [`repatch.bat`](repatch.bat) (or run `.\deploy.ps1`), and macOS / Linux users can run `./deploy.sh`. Missing Node.js LTS or dependencies are handled automatically.
+
 ### 1. Requirements
 
-- **Node.js `>= 22.12.0`**
+- **Node.js `>= 22.12.0`** (auto-installed/upgraded to LTS by the deploy scripts if missing or older)
 - Standalone **Antigravity Desktop**
 - Close Antigravity and `language_server` completely before patching or restoring.
 
