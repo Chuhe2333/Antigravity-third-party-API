@@ -1240,8 +1240,14 @@ export function toggleProviderModel(dataDirectory: string, input: ToggleModelInp
   if (input.nativeRoles !== undefined) {
     delete meta.nativeRoles;
     const normalizedRoles = normalizeNativeRoles(input.nativeRoles);
-    if (normalizedRoles.length > 0) meta.native_roles = normalizedRoles;
-    else delete meta.native_roles;
+    const providerHasDefaultRoles = normalizeNativeRoles(entry.native_roles ?? entry.nativeRoles).length > 0;
+    if (normalizedRoles.length > 0) {
+      meta.native_roles = normalizedRoles;
+    } else if (providerHasDefaultRoles) {
+      meta.native_roles = [];
+    } else {
+      delete meta.native_roles;
+    }
   } else if (meta.native_roles === undefined && meta.nativeRoles === undefined) {
     // 默认全选原生角色（Orchestrator / Executor）
     meta.native_roles = [...DEFAULT_NATIVE_ROLES];
