@@ -5,7 +5,6 @@
 # auto-installs Node.js LTS, dependencies, and builds if needed.
 $ErrorActionPreference = 'Stop'
 
-$RepoUrl = 'https://github.com/Chuhe2333/Antigravity-third-party-API.git'
 $RepoArchiveUrl = 'https://github.com/Chuhe2333/Antigravity-third-party-API/archive/refs/heads/main.zip'
 $RepoBranch = 'main'
 $DefaultInstallDir = Join-Path $env:USERPROFILE '.antigravity-third-party-api'
@@ -78,7 +77,7 @@ function Test-NodeEnvironment {
     if (-not $nodeVer -or -not $npmCmd) {
         return $false
     }
-    return ($nodeVer -ge $MinVersion)
+    return [bool]($nodeVer -ge $MinVersion)
 }
 
 function Install-NodeFromOfficialMsi {
@@ -116,7 +115,7 @@ function Install-NodeFromOfficialMsi {
 
     try {
         Write-Host "[INFO] Downloading $msiUrl ..."
-        Invoke-WebRequest -Uri $msiUrl -OutFile $msiPath -UseBasicParsing -TimeoutSec 180
+        Invoke-WebRequest -Uri $msiUrl -OutFile $msiPath -UseBasicParsing -TimeoutSec 180 | Out-Null
         Write-Host "[INFO] Installing $msiName silently (UAC prompt may appear)..."
         $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"$msiPath`"", '/qn', '/norestart') -Wait -PassThru
         if ($proc.ExitCode -ne 0) {
@@ -129,7 +128,7 @@ function Install-NodeFromOfficialMsi {
         return $false
     } finally {
         if (Test-Path -LiteralPath $msiPath) {
-            Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue | Out-Null
         }
     }
 }
@@ -151,7 +150,7 @@ function Ensure-NodeInstalled {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host '[INFO] Installing Node.js LTS via winget...'
         try {
-            & winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-source-agreements --accept-package-agreements
+            & winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-source-agreements --accept-package-agreements | Out-Host
         } catch {
             Write-Warning "winget install failed: $($_.Exception.Message)"
         }
@@ -165,7 +164,7 @@ function Ensure-NodeInstalled {
     if (Get-Command choco -ErrorAction SilentlyContinue) {
         Write-Host '[INFO] Falling back to Chocolatey (choco install nodejs-lts -y)...'
         try {
-            & choco install nodejs-lts -y
+            & choco install nodejs-lts -y | Out-Host
         } catch {
             Write-Warning "choco install failed: $($_.Exception.Message)"
         }
@@ -179,7 +178,7 @@ function Ensure-NodeInstalled {
     if (Get-Command scoop -ErrorAction SilentlyContinue) {
         Write-Host '[INFO] Falling back to Scoop (scoop install nodejs-lts)...'
         try {
-            & scoop install nodejs-lts
+            & scoop install nodejs-lts | Out-Host
         } catch {
             Write-Warning "scoop install failed: $($_.Exception.Message)"
         }
@@ -212,10 +211,10 @@ function Download-And-ExtractRepo {
 
     try {
         Write-Host "[INFO] Downloading repository archive from $RepoArchiveUrl ..."
-        Invoke-WebRequest -Uri $RepoArchiveUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
+        Invoke-WebRequest -Uri $RepoArchiveUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 120 | Out-Null
 
         Write-Host '[INFO] Extracting repository archive...'
-        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force | Out-Null
 
         $innerDir = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
         if (-not $innerDir) {
@@ -232,15 +231,15 @@ function Download-And-ExtractRepo {
                 return
             }
             $dest = Join-Path $TargetDir $_.Name
-            Copy-Item -LiteralPath $_.FullName -Destination $dest -Recurse -Force
+            Copy-Item -LiteralPath $_.FullName -Destination $dest -Recurse -Force | Out-Null
         }
         Write-Host "[OK] Repository ready at $TargetDir"
     } finally {
         if (Test-Path -LiteralPath $zipPath) {
-            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue | Out-Null
         }
         if (Test-Path -LiteralPath $extractDir) {
-            Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue | Out-Null
         }
     }
 }
@@ -248,25 +247,25 @@ function Download-And-ExtractRepo {
 function Resolve-ProjectDirectory {
     # 1. Running from local repo clone
     if (-not [string]::IsNullOrEmpty($PSScriptRoot) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'scripts/deploy.mjs'))) {
-        return $PSScriptRoot
+        return [string]$PSScriptRoot
     }
     # 2. Current working directory is already the repo
     $cwd = (Get-Location).Path
     if ((Test-Path -LiteralPath (Join-Path $cwd 'package.json')) -and (Test-Path -LiteralPath (Join-Path $cwd 'scripts/deploy.mjs'))) {
-        return $cwd
+        return [string]$cwd
     }
-    # 3. Existing git checkout + git available -> fast-forward pull
+    # 3. Existing git checkout + git available -> fast-forward pull (pipe stdout to Out-Host!)
     if ((Test-Path -LiteralPath (Join-Path $DefaultInstallDir '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         Write-Host "[INFO] Updating existing git checkout at $DefaultInstallDir ..."
-        & git -C $DefaultInstallDir pull --ff-only origin $RepoBranch
+        & git -C $DefaultInstallDir pull --ff-only origin $RepoBranch | Out-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Warning 'git pull --ff-only failed; continuing with existing local checkout.'
         }
-        return $DefaultInstallDir
+        return [string]$DefaultInstallDir
     }
     # 4. No Git required: download ZIP archive directly
-    Download-And-ExtractRepo -TargetDir $DefaultInstallDir
-    return $DefaultInstallDir
+    Download-And-ExtractRepo -TargetDir $DefaultInstallDir | Out-Host
+    return [string]$DefaultInstallDir
 }
 
 if ($EnsureNodeOnly) {
@@ -280,7 +279,11 @@ Write-Host '  Antigravity Third-Party API - One-Click Deploy'
 Write-Host '========================================================'
 Write-Host ''
 
-$ProjectDir = Resolve-ProjectDirectory
+$ProjectDir = [string](Resolve-ProjectDirectory)
+if ([string]::IsNullOrWhiteSpace($ProjectDir) -or -not (Test-Path -LiteralPath (Join-Path $ProjectDir 'scripts/deploy.mjs'))) {
+    throw "Resolved project directory is invalid: $ProjectDir"
+}
+
 Ensure-NodeInstalled -ProjectDir $ProjectDir
 
 Push-Location $ProjectDir
