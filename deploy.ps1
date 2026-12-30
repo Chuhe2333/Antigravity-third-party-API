@@ -9,8 +9,11 @@ $RepoArchiveUrl = 'https://github.com/Chuhe2333/Antigravity-third-party-API/arch
 $RepoBranch = 'main'
 $DefaultInstallDir = Join-Path $env:USERPROFILE '.antigravity-third-party-api'
 
-$EnsureNodeOnly = ($args.Count -gt 0 -and $args[0] -eq '-EnsureNodeOnly')
-$ForwardArgs = if ($EnsureNodeOnly) { @() } else { @($args) }
+$EnsureNodeOnly = ($args.Count -gt 0 -and ([string]$args[0]) -eq '-EnsureNodeOnly')
+[string[]]$ForwardArgs = @()
+if (-not $EnsureNodeOnly -and $args.Count -gt 0) {
+    $ForwardArgs = [string[]]@($args | Where-Object { $null -ne $_ -and [string]$_ -ne '' } | ForEach-Object { [string]$_ })
+}
 
 function Refresh-SessionPath {
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -318,11 +321,21 @@ try {
         }
     }
 
-    # Default to --patch-language-server when invoked with no arguments
-    $deployArgs = if ($ForwardArgs.Count -gt 0) { $ForwardArgs } else { @('--patch-language-server') }
+    # Default to --patch-language-server when invoked with no arguments.
+    # Force true [string[]] and pass without @splat to avoid PowerShell 5.1 scalar string splitting.
+    [string[]]$deployArgs = @()
+    if ($ForwardArgs.Count -gt 0) {
+        $deployArgs = [string[]]@($ForwardArgs)
+    } else {
+        $deployArgs = [string[]]@('--patch-language-server')
+    }
 
-    Write-Host "[INFO] Running deploy script: node scripts/deploy.mjs $($deployArgs -join ' ')"
-    & node (Join-Path $ProjectDir 'scripts/deploy.mjs') @deployArgs
+    $nodeExe = (Get-Command node -ErrorAction Stop).Source
+    $deployScript = Join-Path $ProjectDir 'scripts/deploy.mjs'
+    [string[]]$nodeArgs = [string[]]@($deployScript) + $deployArgs
+
+    Write-Host "[INFO] Running deploy script: node scripts/deploy.mjs $(($deployArgs | ForEach-Object { "[$_]" }) -join ' ')"
+    & $nodeExe $nodeArgs
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
         exit $exitCode
