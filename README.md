@@ -174,6 +174,22 @@ node scripts/deploy.mjs --restore
 
 ---
 
+### 6. 状态栏插件与一键重注（可选）
+
+仓库内置零依赖的 Antigravity / VS Code 状态栏扩展（`extension/`），支持实时显示补丁与本地代理状态（`已注入 / 需重注 / 未注入 / 注入中 / 注入失败`），在客户端更新覆盖 `app.asar` 或 `language_server.exe` 时自动弹窗提醒，并提供一键重新注入（以及 Windows 占用时调用 `repatch.bat` 外部重启重注）：
+
+```bash
+# 注册扩展到 ~/.antigravity/extensions（默认符号链接/目录联接，可加 --copy）
+npm run ext:install
+
+# 卸载扩展
+npm run ext:uninstall
+```
+
+注册后重启或重载 Antigravity 窗口，即可在右下角状态栏看到 `AG: 已注入 / 需重注 / 未注入`，点击打开状态详情与快捷操作菜单。可在设置中搜索 `antigravityPatch` 自定义仓库路径、代理地址与检查周期。
+
+---
+
 ## 目录结构
 
 ```text
@@ -192,7 +208,8 @@ Antigravity-third-party-API/
 │   ├── proxy/                                  # 协议翻译、熔断、子代理路由与安全子系统
 │   └── __tests__/                              # Vitest 单元测试与隔离夹具部署测试
 ├── dist/                                       # 预编译 JS 产物
-├── scripts/                                    # 注入、诊断与升级预检脚本
+├── extension/                                  # 零依赖状态栏监控与一键重注插件
+├── scripts/                                    # 注入、诊断、扩展注册与升级预检脚本
 └── docs/                                       # 专题使用文档
 ```
 

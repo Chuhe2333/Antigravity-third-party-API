@@ -110,6 +110,22 @@ Open Antigravity and go to **Settings → Models & Usage → Hermes 模型接入
 
 ---
 
+### 5. Status Bar Plugin & One-Click Re-Inject (Optional)
+
+The repository includes a zero-dependency Antigravity / VS Code extension (`extension/`) that displays live patch and local proxy status (`Injected / Drift / Unpatched / Patching / Failed`) in the status bar, alerts you when an Antigravity update overwrites `app.asar` or `language_server.exe`, and provides one-click stateful re-injection (including external restart via `repatch.bat` on Windows when files are locked):
+
+```bash
+# Register into ~/.antigravity/extensions (links by default; pass --copy to copy)
+npm run ext:install
+
+# Uninstall
+npm run ext:uninstall
+```
+
+Reload or restart Antigravity to activate the status bar indicator. Click it to view binary/backup details or run actions, and search `antigravityPatch` in Settings to customize repo path, proxy URL, or check interval.
+
+---
+
 ## Documentation
 
 | Topic | Document |
