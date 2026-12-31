@@ -10,7 +10,7 @@ const { createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const ORIGINAL_LS_URL = Buffer.from('https://daily-cloudcode-pa.googleapis.com');
-const PATCHED_LS_URL = Buffer.from('http://localhost:50999/v1internal/xxxxxxx');
+const PATCHED_LS_URL = Buffer.from('http://localhost:45099/v1internal/xxxxxxx');
 const STATE_DIR = '.antigravity-model-patch';
 const GLOBAL_STATE_KEY = 'antigravityPatch.state.v1';
 const LOCAL_STATE_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'extension_patch_state.json');
@@ -274,7 +274,7 @@ function checkProxyHealth(proxyUrl, timeoutMs = 2000) {
   return new Promise((resolve) => {
     let parsed;
     try {
-      parsed = new URL(proxyUrl || 'http://127.0.0.1:50999');
+      parsed = new URL(proxyUrl || 'http://127.0.0.1:45099');
       if (!['http:', 'https:'].includes(parsed.protocol)) {
         resolve({ online: false, error: 'Unsupported protocol' });
         return;
@@ -323,7 +323,7 @@ function formatTime(iso) {
 }
 
 function modeLabel(mode) {
-  if (mode === 'fixed') return '已修补 (localhost:50999)';
+  if (mode === 'fixed') return '已修补 (localhost:45099)';
   if (mode === 'dynamic') return '原厂未修补 (Cloud Code)';
   if (mode === 'unknown') return '未知/非标准布局';
   return '不存在';
@@ -359,7 +359,7 @@ async function inspectCurrentState(context) {
   const prev = readPersistedState(context);
   const repoPath = resolveRepoPath();
   const resourcesPath = resolveResourcesPath();
-  const proxyUrl = String(getConfig().get('proxyUrl') || 'http://127.0.0.1:50999').trim();
+  const proxyUrl = String(getConfig().get('proxyUrl') || 'http://127.0.0.1:45099').trim();
 
   const proxy = await checkProxyHealth(proxyUrl, 2000);
   const nowIso = new Date().toISOString();
@@ -472,7 +472,7 @@ function buildTooltip(snapshot) {
   const meta = statusMeta(snapshot.status);
   const lines = [
     `Antigravity Third-Party API 状态: ${meta.label}`,
-    `本地代理 (${snapshot.proxy?.url || '127.0.0.1:50999/health'}): ${snapshot.proxy?.online ? '在线 ●' : '未连接 ○'}`,
+    `本地代理 (${snapshot.proxy?.url || '127.0.0.1:45099/health'}): ${snapshot.proxy?.online ? '在线 ●' : '未连接 ○'}`,
   ];
   if (snapshot.version) lines.push(`Antigravity 版本: ${snapshot.version}`);
   if (snapshot.resourcesPath) lines.push(`resources: ${snapshot.resourcesPath}`);
@@ -780,7 +780,7 @@ async function showMenu(context) {
     },
     {
       label: `${snapshot.proxy?.online ? '$(pass-filled)' : '$(circle-outline)'} 本地代理: ${snapshot.proxy?.online ? '在线' : '未连接'}`,
-      description: snapshot.proxy?.url || 'http://127.0.0.1:50999/health',
+      description: snapshot.proxy?.url || 'http://127.0.0.1:45099/health',
       detail: snapshot.proxy?.online ? '健康检查响应正常' : (snapshot.proxy?.error || '未检测到运行中的本地回环代理'),
       action: 'refresh',
     },

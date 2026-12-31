@@ -17,14 +17,14 @@ export function languageServerEndpointCheck(mode) {
       name: 'native model picker',
       status: 'warning',
       message:
-        'The recognized Windows language-server binary still targets the remote Cloud Code endpoint. Native model-list requests may bypass the local proxy. If custom models are missing from the native picker, close Antigravity and run `node scripts/deploy.mjs --patch-language-server`; this recognized endpoint patch requires local proxy port 50999.',
+        'The recognized Windows language-server binary still targets the remote Cloud Code endpoint. Native model-list requests may bypass the local proxy. If custom models are missing from the native picker, close Antigravity and run `node scripts/deploy.mjs --patch-language-server`; this recognized endpoint patch requires local proxy port 45099.',
     };
   }
   if (mode === 'fixed') {
     return {
       name: 'native model picker',
       status: 'ok',
-      message: 'The language-server endpoint is configured to use the local proxy on port 50999.',
+      message: 'The language-server endpoint is configured to use the local proxy on port 45099.',
     };
   }
   return null;
@@ -66,7 +66,7 @@ export async function diagnose(options = {}) {
       add('models', 'ok', `${snapshot.models.length} Hermes-style model(s) configured`);
     } catch { add('models', 'error', `Cannot parse ${path.basename(yamlFile)}. Preserve the file and check its YAML syntax.`); }
   }
-  for (const [service, endpoint] of [['proxy', options.proxyUrl || 'http://127.0.0.1:50999']]) {
+  for (const [service, endpoint] of [['proxy', options.proxyUrl || 'http://127.0.0.1:45099']]) {
     try {
       const url = new URL(endpoint);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid service URL');

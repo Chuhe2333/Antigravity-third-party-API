@@ -73,7 +73,7 @@ Some standalone Windows builds bypass the configurable API server for model-list
 .\deploy.ps1 --patch-language-server
 ```
 
-This option updates `resources/bin/language_server.exe` transactionally alongside backup/rollback and requires local proxy port **50999**. Normal unpatched operation retains dynamic-port fallback.
+This option updates `resources/bin/language_server.exe` transactionally alongside backup/rollback and requires local proxy port **45099**. Normal unpatched operation retains dynamic-port fallback.
 
 ## Local Proxy Trust Boundary & Security
 

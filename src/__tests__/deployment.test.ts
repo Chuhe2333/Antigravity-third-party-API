@@ -15,7 +15,7 @@ vi.setConfig({ testTimeout: 20000 });
 const roots: string[] = [];
 const installer = fileURLToPath(new URL('../../scripts/deploy.mjs', import.meta.url));
 const endpoint = 'https://daily-cloudcode-pa.googleapis.com';
-const patchedEndpoint = 'http://localhost:50999/v1internal/xxxxxxx';
+const patchedEndpoint = 'http://localhost:45099/v1internal/xxxxxxx';
 
 function put(filename: string, contents: string | Buffer) {
   fs.mkdirSync(path.dirname(filename), { recursive: true });
@@ -447,11 +447,11 @@ describe('optional fixed-port Windows language-server patch', () => {
     expect(fs.readFileSync(binary).length).toBe(originalBytes.length);
     expect(fs.readFileSync(binary).includes(Buffer.from(endpoint))).toBe(false);
     expect(fs.readFileSync(binary).includes(Buffer.from(patchedEndpoint))).toBe(true);
-    expect(JSON.parse(readArchive(f.resources, 'antigravity-proxy.json'))).toEqual({ requiredPort: 50999 });
+    expect(JSON.parse(readArchive(f.resources, 'antigravity-proxy.json'))).toEqual({ requiredPort: 45099 });
     const first = state(f.resources);
     await deploy(f);
     expect(state(f.resources).backupId).toBe(first.backupId);
-    expect(JSON.parse(readArchive(f.resources, 'antigravity-proxy.json'))).toEqual({ requiredPort: 50999 });
+    expect(JSON.parse(readArchive(f.resources, 'antigravity-proxy.json'))).toEqual({ requiredPort: 45099 });
     await deploy({ resources: f.resources, backupDir: f.backupDir, restore: true });
     expect(fingerprint(f.resources)).toEqual(original);
   });
@@ -461,7 +461,7 @@ describe('optional fixed-port Windows language-server patch', () => {
     const before = fs.readFileSync(path.join(f.resources, 'bin/language_server.exe'));
     await deploy(f);
     expect(fs.readFileSync(path.join(f.resources, 'bin/language_server.exe'))).toEqual(before);
-    expect(JSON.parse(readArchive(f.resources, 'antigravity-proxy.json'))).toEqual({ requiredPort: 50999 });
+    expect(JSON.parse(readArchive(f.resources, 'antigravity-proxy.json'))).toEqual({ requiredPort: 45099 });
   });
 
   it('does not patch a pristine binary unless explicitly requested', async () => {

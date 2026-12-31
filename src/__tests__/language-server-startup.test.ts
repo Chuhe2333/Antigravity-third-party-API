@@ -120,8 +120,8 @@ describe('language-server proxy startup dependency', () => {
   });
 
   it.each([
-    ['EADDRINUSE', 'Port 50999 is occupied. The patched language server requires this exact port'],
-    ['EINVAL', 'Invalid antigravity-proxy.json: the binary patch requires port 50999'],
+    ['EADDRINUSE', 'Port 45099 is occupied. The patched language server requires this exact port'],
+    ['EINVAL', 'Invalid antigravity-proxy.json: the binary patch requires port 45099'],
     ['EACCES', 'Proxy listener permission denied'],
   ])('does not spawn or silently select a remote fallback after proxy rejection: %s', async (code, message) => {
     const fixture = createFixture();
@@ -135,15 +135,15 @@ describe('language-server proxy startup dependency', () => {
 
   it('can retry successfully after the proxy startup condition is resolved', async () => {
     const fixture = createFixture();
-    const failure = Object.assign(new Error('Port 50999 is occupied'), { code: 'EADDRINUSE' });
-    fixture.startProxy.mockRejectedValueOnce(failure).mockResolvedValueOnce(50999);
+    const failure = Object.assign(new Error('Port 45099 is occupied'), { code: 'EADDRINUSE' });
+    fixture.startProxy.mockRejectedValueOnce(failure).mockResolvedValueOnce(45099);
     await expect(fixture.start(0, 'fixture-token')).rejects.toBe(failure);
 
     const pending = fixture.start(0, 'fixture-token');
     await new Promise((resolve) => setImmediate(resolve));
     expect(fixture.spawn).toHaveBeenCalledOnce();
     const args = fixture.spawn.mock.calls[0][1] as string[];
-    expect(args[args.indexOf('--api_server_url') + 1]).toBe('http://localhost:50999');
+    expect(args[args.indexOf('--api_server_url') + 1]).toBe('http://localhost:45099');
     fixture.child.stdout.write('listening on HTTP port at 60001 for HTTP\n');
     const handle = await pending;
     expect(handle.port).toBe(60001);

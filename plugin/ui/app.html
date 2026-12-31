@@ -354,7 +354,7 @@
 
     function modeText(bin) {
       if (!bin) return '未检测到';
-      if (bin.mode === 'fixed') return `已修补 localhost:50999${fmtBytes(bin.size)}`;
+      if (bin.mode === 'fixed') return `已修补 localhost:45099${fmtBytes(bin.size)}`;
       if (bin.mode === 'dynamic') return `原厂未修补${fmtBytes(bin.size)}`;
       return `未知布局${fmtBytes(bin.size)}`;
     }
@@ -415,7 +415,7 @@
         els.valProxy.textContent = `在线 (${data.proxy.statusCode || 200}) · ${data.proxy.url}`;
       } else {
         setPill(els.proxyPill, 'neutral', '代理未连接');
-        els.valProxy.textContent = `离线 (${data.proxy?.error || 'unreachable'}) · ${data.proxy?.url || 'http://127.0.0.1:50999/health'}`;
+        els.valProxy.textContent = `离线 (${data.proxy?.error || 'unreachable'}) · ${data.proxy?.url || 'http://127.0.0.1:45099/health'}`;
       }
 
       els.valBinary.textContent = modeText(data.binary);

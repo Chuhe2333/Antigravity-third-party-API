@@ -61,7 +61,7 @@ afterEach(async () => {
 
 function fixture(fixed = true) {
   const directory = fs.mkdtempSync(path.join(tmpdir(), 'agy-proxy-lifecycle-'));
-  if (fixed) fs.writeFileSync(path.join(directory, 'antigravity-proxy.json'), '{"requiredPort":50999}');
+  if (fixed) fs.writeFileSync(path.join(directory, 'antigravity-proxy.json'), '{"requiredPort":45099}');
   const servers: FakeServer[] = [];
   const createServer = vi.fn((_listener: http.RequestListener) => {
     const server = new FakeServer();
@@ -165,10 +165,10 @@ describe('proxy lifecycle across language-server restarts', () => {
   it('reuses its existing listener when the fixed-port language server restarts', async () => {
     const proxy = fixture();
     const initial = proxy.startProxy();
-    expect(proxy.servers[0].listen).toHaveBeenCalledWith(50999, '127.0.0.1');
+    expect(proxy.servers[0].listen).toHaveBeenCalledWith(45099, '127.0.0.1');
     proxy.servers[0].ready();
-    await expect(initial).resolves.toBe(50999);
-    await expect(proxy.startProxy()).resolves.toBe(50999);
+    await expect(initial).resolves.toBe(45099);
+    await expect(proxy.startProxy()).resolves.toBe(45099);
     expect(proxy.createServer).toHaveBeenCalledOnce();
     expect(proxy.startCleanupInterval).toHaveBeenCalledOnce();
   });
@@ -179,7 +179,7 @@ describe('proxy lifecycle across language-server restarts', () => {
     const second = proxy.startProxy();
     expect(proxy.createServer).toHaveBeenCalledOnce();
     proxy.servers[0].ready();
-    await expect(Promise.all([first, second])).resolves.toEqual([50999, 50999]);
+    await expect(Promise.all([first, second])).resolves.toEqual([45099, 45099]);
   });
 
   it('clears a failed start so a later retry can bind the fixed port', async () => {
@@ -194,7 +194,7 @@ describe('proxy lifecycle across language-server restarts', () => {
     const retried = proxy.startProxy();
     expect(proxy.createServer).toHaveBeenCalledTimes(2);
     proxy.servers[1].ready();
-    await expect(retried).resolves.toBe(50999);
+    await expect(retried).resolves.toBe(45099);
   });
 
   it('clears the bound port on shutdown and allows an explicit fresh start', async () => {
@@ -207,7 +207,7 @@ describe('proxy lifecycle across language-server restarts', () => {
     expect(proxy.getProxyPort()).toBe(0);
     const restarted = proxy.startProxy();
     proxy.servers[1].ready();
-    await expect(restarted).resolves.toBe(50999);
+    await expect(restarted).resolves.toBe(45099);
   });
 
   it('waits for an in-flight start before shutting its listener down', async () => {
@@ -288,7 +288,7 @@ describe('proxy lifecycle across language-server restarts', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(proxy.createServer).toHaveBeenCalledTimes(2);
     proxy.servers[1].ready();
-    await expect(restarted).resolves.toBe(50999);
+    await expect(restarted).resolves.toBe(45099);
   });
 
   it('continues to reuse the dynamic fallback for an unpatched application', async () => {

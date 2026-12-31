@@ -6,7 +6,7 @@
  */
 
 export const ORIGINAL_LANGUAGE_SERVER_URL = Buffer.from('https://daily-cloudcode-pa.googleapis.com');
-export const PATCHED_LANGUAGE_SERVER_URL = Buffer.from('http://localhost:50999/v1internal/xxxxxxx');
+export const PATCHED_LANGUAGE_SERVER_URL = Buffer.from('http://localhost:45099/v1internal/xxxxxxx');
 
 /** @typedef {'fixed' | 'dynamic' | 'unknown'} LanguageServerEndpointMode */
 /**

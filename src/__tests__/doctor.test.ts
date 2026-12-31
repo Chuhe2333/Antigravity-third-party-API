@@ -43,14 +43,14 @@ describe('native model picker endpoint diagnostics', () => {
     const check = languageServerEndpointCheck('dynamic');
     expect(check).toEqual(expect.objectContaining({ name: 'native model picker', status: 'warning' }));
     expect(check?.message).toContain('--patch-language-server');
-    expect(check?.message).toContain('50999');
+    expect(check?.message).toContain('45099');
   });
 
   it('confirms the fixed local endpoint and ignores unknown binaries', () => {
     expect(languageServerEndpointCheck('fixed')).toEqual({
       name: 'native model picker',
       status: 'ok',
-      message: 'The language-server endpoint is configured to use the local proxy on port 50999.',
+      message: 'The language-server endpoint is configured to use the local proxy on port 45099.',
     });
     expect(languageServerEndpointCheck('unknown')).toBeNull();
   });

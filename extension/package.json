@@ -73,7 +73,7 @@
         },
         "antigravityPatch.proxyUrl": {
           "type": "string",
-          "default": "http://127.0.0.1:50999",
+          "default": "http://127.0.0.1:45099",
           "description": "Local loopback proxy base URL used for /health checks."
         },
         "antigravityPatch.autoCheckOnStartup": {

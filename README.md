@@ -63,7 +63,7 @@ flowchart TD
         STATE["custom_model_identities.json & runtime_effort_caps.json<br/>(槽位映射 & 7 天自适应学习上限)"]
     end
 
-    subgraph Proxy["本地回环代理与协议翻译引擎 (127.0.0.1:50999)"]
+    subgraph Proxy["本地回环代理与协议翻译引擎 (127.0.0.1:45099)"]
         Router["请求分流器 (src/proxy.ts)"]
         Policy["5 档思考策略 & 400/422 降级学习<br/>(src/hermes/reasoningPolicy.ts)"]
         CloudGuard["官方 Cloud Code 容错透传<br/>(thoughtSignature / 目录缓存)"]

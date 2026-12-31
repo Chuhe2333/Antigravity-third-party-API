@@ -7,7 +7,7 @@ import ts from 'typescript';
 const preload = ts.transpileModule(readFileSync(path.resolve('src/customPreload.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
-const modelsUrl = 'http://localhost:50999/fetchAvailableModels';
+const modelsUrl = 'http://localhost:45099/fetchAvailableModels';
 const customModel = { name: 'example', displayName: 'Example', externalModelName: 'example-model' };
 
 function createFixture(

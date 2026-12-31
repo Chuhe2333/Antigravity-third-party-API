@@ -8,7 +8,7 @@ const compiled = ts.transpileModule(readFileSync('src/desktop.ts', 'utf8'), {
 }).outputText;
 
 async function fixture(
-  proxyPort = 50999,
+  proxyPort = 45099,
   lsPort = 54321,
   commandLine?: {
     hasSwitch: (name: string) => boolean;
@@ -66,7 +66,7 @@ describe('additive desktop integration', () => {
     expect(f.setLanguageServerPortResolver.mock.calls[0][0]()).toBe(54321);
     const url = `https://127.0.0.1:54321${route}GetAvailableModels`;
     expect(f.request(url)).toEqual({
-      redirectURL: `http://127.0.0.1:50999/GetAvailableModels?ls=${encodeURIComponent(url)}`,
+      redirectURL: `http://127.0.0.1:45099/GetAvailableModels?ls=${encodeURIComponent(url)}`,
     });
     expect(f.request(`https://127.0.0.1:54321${route}SetCloudCodeURL`)).toEqual({ cancel: true });
     expect(f.request(`https://127.0.0.1:54321${route}GenerateContent`)).toEqual({});
@@ -75,7 +75,7 @@ describe('additive desktop integration', () => {
   it.each([
     'https://example.com:54321',
     'https://127.0.0.1:11111',
-    'http://127.0.0.1:50999',
+    'http://127.0.0.1:45099',
     'https://localhost.evil.example:54321',
   ])('does not intercept other origins: %s', async (origin) => {
     const f = await fixture();
@@ -85,7 +85,7 @@ describe('additive desktop integration', () => {
 
   it.each([
     [0, 54321],
-    [50999, 0],
+    [45099, 0],
   ])('passes through without both local services (proxy %s, LS %s)', async (proxy, ls) => {
     const f = await fixture(proxy, ls);
     expect(f.request(`https://127.0.0.1:54321${route}SetCloudCodeURL`)).toEqual({});

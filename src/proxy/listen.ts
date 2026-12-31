@@ -8,13 +8,13 @@ export function getRequiredProxyPort(appPath: string): number | undefined {
   const marker = path.join(appPath, 'antigravity-proxy.json');
   if (!fs.existsSync(marker)) return undefined;
   const value = JSON.parse(fs.readFileSync(marker, 'utf8'));
-  if (value?.requiredPort !== 50999) {
-    throw new Error('Invalid antigravity-proxy.json: the binary patch requires port 50999');
+  if (value?.requiredPort !== 45099) {
+    throw new Error('Invalid antigravity-proxy.json: the binary patch requires port 45099');
   }
   return value.requiredPort;
 }
 
-export function listenProxy(server: Server, preferredPort = 50999, allowFallback = true): Promise<number> {
+export function listenProxy(server: Server, preferredPort = 45099, allowFallback = true): Promise<number> {
   return new Promise((resolve, reject) => {
     let triedFallback = false;
     const onListening = () => {

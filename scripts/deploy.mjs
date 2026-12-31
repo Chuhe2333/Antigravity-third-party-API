@@ -595,7 +595,7 @@ export async function deploy(options = {}, operations = {}) {
         fs.writeFileSync(target, contents);
       }
       const marker = path.join(source, 'antigravity-proxy.json');
-      if (info.plan.mode === 'fixed') fs.writeFileSync(marker, JSON.stringify({ requiredPort: 50999 }) + '\n');
+      if (info.plan.mode === 'fixed') fs.writeFileSync(marker, JSON.stringify({ requiredPort: 45099 }) + '\n');
       if (info.plan.mode === 'dynamic' && exists(marker)) removeOwned(source, marker);
       // Rebuild referenced unpacked entries cleanly; then preserve unlisted vendor
       // extras without overwriting newly generated files or following live links.
@@ -752,7 +752,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       );
       if (result.backup) console.log(`Original backup: ${result.backup}`);
       if (result.binaryMode === 'fixed')
-        console.log('The recognized language-server endpoint requires local proxy port 50999.');
+        console.log('The recognized language-server endpoint requires local proxy port 45099.');
       if (!options.check)
         console.log('Reopen Antigravity manually. Runtime behavior still needs verification in the app.');
     }

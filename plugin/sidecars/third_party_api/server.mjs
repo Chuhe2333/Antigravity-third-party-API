@@ -42,11 +42,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '../..');
 
 const ORIGINAL_LS_URL = Buffer.from('https://daily-cloudcode-pa.googleapis.com');
-const PATCHED_LS_URL = Buffer.from('http://localhost:50999/v1internal/xxxxxxx');
+const PATCHED_LS_URL = Buffer.from('http://localhost:45099/v1internal/xxxxxxx');
 const STATE_DIR = '.antigravity-model-patch';
 const LOCAL_STATE_FILE = join(homedir(), '.gemini', 'antigravity', 'extension_patch_state.json');
 const DEFAULT_REPO_DIR = join(homedir(), '.antigravity-third-party-api');
-const DEFAULT_PROXY_URL = process.env.ANTIGRAVITY_PROXY_URL || 'http://127.0.0.1:50999';
+const DEFAULT_PROXY_URL = process.env.ANTIGRAVITY_PROXY_URL || 'http://127.0.0.1:45099';
 const MAX_LOGS = 200;
 
 /** @type {Map<string, { mtimeMs: number, size: number, sha256: string, mode?: 'fixed' | 'dynamic' | 'unknown' }>} */

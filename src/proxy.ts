@@ -2487,7 +2487,7 @@ export async function startProxy(options: ProxyStartOptions = {}): Promise<numbe
   });
   server = newServer;
   startCleanupInterval();
-  startingProxy = listenProxy(newServer, requiredPort ?? 50999, requiredPort === undefined)
+  startingProxy = listenProxy(newServer, requiredPort ?? 45099, requiredPort === undefined)
     .then((port) => {
       proxyPort = port;
       log.info(`[Proxy] Server listening on http://127.0.0.1:${proxyPort}`);

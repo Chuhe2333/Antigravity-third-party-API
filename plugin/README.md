@@ -10,7 +10,7 @@
   - `未注入`：当前为官方原厂状态，可一键注入。
   - `注入中…`：正在执行补丁、预检或还原操作。
   - `注入失败`：上次操作未成功，显示具体错误信息。
-- **本地代理健康检查**：实时探测 `http://127.0.0.1:50999/health`，以 `代理在线` / `代理未连接` 徽章展示。
+- **本地代理健康检查**：实时探测 `http://127.0.0.1:45099/health`，以 `代理在线` / `代理未连接` 徽章展示。
 - **一键重新注入**：执行 `scripts/deploy.mjs --patch-language-server`；当 Antigravity 运行中锁定文件时，自动提示并高亮 **`外部重启并重注 (repatch.bat)`** 按钮。
 - **兼容性预检**：执行 `scripts/deploy.mjs --check`，只读检查当前客户端版本与补丁兼容性。
 - **原厂还原**：执行 `scripts/deploy.mjs --restore`（含二次确认）恢复官方原厂文件。
@@ -70,7 +70,7 @@ antigravity-third-party-api/
 | `ANTIGRAVITY_API_REPO` | `Antigravity-third-party-API` 仓库路径 | `~/.antigravity-third-party-api` |
 | `ANTIGRAVITY_RESOURCES_PATH` | Antigravity Desktop `resources` 目录覆盖 | 自动探测 |
 | `ANTIGRAVITY_PATCH_BACKUP_DIR` | 原厂备份根目录 | `~/.gemini/antigravity/patch-backups` |
-| `ANTIGRAVITY_PROXY_URL` | 本地代理健康检查基地址 | `http://127.0.0.1:50999` |
+| `ANTIGRAVITY_PROXY_URL` | 本地代理健康检查基地址 | `http://127.0.0.1:45099` |
 | `ANTIGRAVITY_SYSTEM_NODE` | 显式指定系统 `node.exe` 路径 | 自动探测 |
 
 ## 常见问题
@@ -80,7 +80,7 @@ antigravity-third-party-api/
 - **为什么提示「未找到仓库目录」？**  
   插件默认查找 `%USERPROFILE%\.antigravity-third-party-api\scripts\deploy.mjs`。若仓库位于其他路径，请设置环境变量 `ANTIGRAVITY_API_REPO`。
 - **代理显示「代理未连接」怎么办？**  
-  请确认本地代理服务已启动且 `http://127.0.0.1:50999/health` 返回 HTTP `200`。
+  请确认本地代理服务已启动且 `http://127.0.0.1:45099/health` 返回 HTTP `200`。
 
 ## 卸载方式
 
