@@ -11,9 +11,6 @@
 </p>
 
 <p>
-  <a href="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml">
-    <img src="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
-  </a>
   <img src="https://img.shields.io/badge/Antigravity-Desktop-111827?style=flat-square" alt="Antigravity Desktop">
   <img src="https://img.shields.io/badge/TypeScript-Pure_TS-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.12.0">
@@ -48,28 +45,23 @@
 
 ## Usage
 
-### One-Click Deploy (Recommended)
+### AI-Guided Install (Recommended)
 
-Close **Antigravity Desktop** and `language_server` completely first. No **Git** required — these scripts download the source archive directly, automatically install **Node.js LTS** (matching `engines.node` in `package.json`, currently `>= 22.12.0`), dependencies, build if needed, and apply the patch:
+GitHub Releases and one-click install scripts are no longer distributed. Paste the prompt below into an AI coding assistant with terminal access (e.g., Claude Code, Codex, Cursor, or Antigravity) to install and patch directly from source:
 
-**Windows (PowerShell):**
-
-```powershell
-irm https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.ps1 | iex
+```text
+Please install and deploy Antigravity Third-Party API from source (https://github.com/Chuhe2333/Antigravity-third-party-API, branch: main):
+1. Verify Node.js >= 22.12.0 is installed; if missing or outdated, help install Node.js LTS first.
+2. Clone the repository to a local folder (e.g., ~/.antigravity-third-party-api). If it already exists, preserve ~/.gemini/antigravity/.env and hermes_models.yaml untouched.
+3. Run npm install and npm run build inside the repo and confirm 0 errors.
+4. Check that Antigravity Desktop and language_server are completely closed; if running, ask me to close them before patching.
+5. Run node scripts/deploy.mjs (add --patch-language-server if needed) to apply the patch, then verify with node scripts/deploy.mjs --check.
+6. Never read, print, or modify plaintext secrets in .env. Report the final status concisely.
 ```
-
-**macOS / Linux:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.sh | bash
-```
-
-> [!TIP]
-> **Local run**: If you already cloned the repo, Windows users can double-click [`repatch.bat`](repatch.bat) (or run `.\deploy.ps1`), and macOS / Linux users can run `./deploy.sh`. Missing Node.js LTS or dependencies are handled automatically.
 
 ### 1. Requirements
 
-- **Node.js `>= 22.12.0`** (auto-installed/upgraded to LTS by the deploy scripts if missing or older)
+- **Node.js `>= 22.12.0`** (LTS recommended)
 - Standalone **Antigravity Desktop**
 - Close Antigravity and `language_server` completely before patching or restoring.
 
@@ -91,7 +83,7 @@ npm run lint
 # Read-only compatibility preflight
 node scripts/deploy.mjs --check --patch-language-server
 
-# Apply model engine patch (Windows users may also run repatch.bat or .\deploy.ps1 --patch-language-server)
+# Apply model engine patch (Windows users may also run repatch.bat)
 node scripts/deploy.mjs --patch-language-server
 
 # Read-only health diagnostics

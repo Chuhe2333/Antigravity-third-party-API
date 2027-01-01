@@ -12,9 +12,6 @@
 </p>
 
 <p>
-  <a href="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml">
-    <img src="https://github.com/Chuhe2333/Antigravity-third-party-API/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI">
-  </a>
   <img src="https://img.shields.io/badge/Antigravity-Desktop-111827?style=flat-square" alt="Antigravity Desktop">
   <img src="https://img.shields.io/badge/TypeScript-Pure_TS-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22.12.0-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 22.12.0">
@@ -87,28 +84,23 @@ flowchart TD
 
 ## 使用方式
 
-### 一键部署（推荐）
+### 交给 AI 安装（推荐）
 
-执行前请先**完全关闭 Antigravity Desktop 与 `language_server` 进程**。无需预先安装 **Git**，以下脚本会自动下载源码包、检测并安装缺失的 **Node.js LTS**（按 `package.json` 的 `engines.node`，当前 `>= 22.12.0`）、项目依赖，并自动构建与注入补丁：
+不再提供 GitHub Releases 与一键脚本下载。复制下方提示词发给支持终端执行的 AI 助手（如 Claude Code、Codex、Cursor、Antigravity 等），即可自动从源码安装并注入补丁：
 
-**Windows（PowerShell）：**
-
-```powershell
-irm https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.ps1 | iex
+```text
+请帮我从源码安装并部署 Antigravity Third-Party API（https://github.com/Chuhe2333/Antigravity-third-party-API ，分支 main）：
+1. 检查当前环境是否已安装 Node.js >= 22.12.0；若未安装或版本过低，请先提示我或协助安装 Node.js LTS。
+2. 将仓库克隆到本地目录（如 ~/.antigravity-third-party-api），若已存在则先确认不要覆盖我的 ~/.gemini/antigravity/.env 和 hermes_models.yaml。
+3. 在仓库目录运行 npm install 与 npm run build，确保构建 0 报错。
+4. 检查 Antigravity Desktop 与 language_server 是否已完全关闭；若仍在运行，请先提示我关闭后再继续。
+5. 运行 node scripts/deploy.mjs（如需同时补丁 language_server 可加 --patch-language-server）完成注入，并用 node scripts/deploy.mjs --check 校验状态。
+6. 全程不要读取、打印或修改我的 .env 明文密钥，完成后汇报安装结果。
 ```
-
-**macOS / Linux：**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/deploy.sh | bash
-```
-
-> [!TIP]
-> **本地运行**：已克隆仓库的用户，Windows 可直接双击 [`repatch.bat`](repatch.bat)（或运行 `.\deploy.ps1`），macOS / Linux 运行 `./deploy.sh`。缺少 Node.js LTS 或依赖时同样会自动安装并刷新当前终端环境。
 
 ### 1. 环境要求
 
-- **Node.js `>= 22.12.0`**（部署脚本已支持缺失或版本过低时自动安装 LTS）
+- **Node.js `>= 22.12.0`**（建议使用 LTS）
 - 独立桌面版 **Antigravity Desktop**
 - 执行注入或还原前，请先**完全关闭 Antigravity 客户端与 `language_server` 进程**
 
@@ -194,12 +186,11 @@ npm run ext:uninstall
 
 ```text
 Antigravity-third-party-API/
-├── .github/workflows/ci.yml        # 跨平台 CI 工作流
 ├── assets/antigravity-icon.svg     # Antigravity 图标资源
 ├── .env.example                    # 密钥环境变量模板
 ├── LICENSE / NOTICE                # Apache License 2.0 与归属声明
 ├── package.json                    # 项目脚本与依赖配置
-├── repatch.bat / deploy.ps1 / deploy.sh  # 跨平台部署入口
+├── repatch.bat                     # Windows 本地重新注入入口
 ├── src/
 │   ├── desktop.ts / main.ts / preload.ts       # Electron 主进程与预加载挂钩
 │   ├── customPreload.ts / customIpc.ts         # 纯自定义单页设置控制台与免重启热刷新
