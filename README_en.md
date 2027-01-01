@@ -59,41 +59,13 @@ Please install and deploy Antigravity Third-Party API from source (https://githu
 6. Never read, print, or modify plaintext secrets in .env. Report the final status concisely.
 ```
 
-### 1. Requirements
+### Requirements
 
 - **Node.js `>= 22.12.0`** (LTS recommended)
 - Standalone **Antigravity Desktop**
 - Close Antigravity and `language_server` completely before patching or restoring.
 
-### 2. Clone, Build & Test
-
-```bash
-git clone https://github.com/Chuhe2333/Antigravity-third-party-API.git
-cd Antigravity-third-party-API
-
-npm ci --ignore-scripts
-npm run build
-npm test
-npm run lint
-```
-
-### 3. Check, Patch, Diagnose & Restore
-
-```bash
-# Read-only compatibility preflight
-node scripts/deploy.mjs --check --patch-language-server
-
-# Apply model engine patch (Windows users may also run repatch.bat)
-node scripts/deploy.mjs --patch-language-server
-
-# Read-only health diagnostics
-npm run doctor
-
-# Restore pristine vendor files
-node scripts/deploy.mjs --restore
-```
-
-### 4. Configure Providers & Models
+### Configure Providers & Models
 
 Open Antigravity and go to **Settings → Models & Usage → Hermes 模型接入**:
 1. Open the **Providers & Keys** tab, expand a preset provider or add a custom endpoint.
@@ -102,7 +74,16 @@ Open Antigravity and go to **Settings → Models & Usage → Hermes 模型接入
 
 ---
 
-### 5. Status Bar Plugin & One-Click Re-Inject (Optional)
+### Restore
+
+```bash
+# Restore pristine vendor files
+node scripts/deploy.mjs --restore
+```
+
+---
+
+### Status Bar Plugin & One-Click Re-Inject (Optional)
 
 The repository includes a zero-dependency Antigravity / VS Code extension (`extension/`) that displays live patch and local proxy status (`Injected / Drift / Unpatched / Patching / Failed`) in the status bar, alerts you when an Antigravity update overwrites `app.asar` or `language_server.exe`, and provides one-click stateful re-injection (including external restart via `repatch.bat` on Windows when files are locked):
 

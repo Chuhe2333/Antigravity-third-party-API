@@ -98,7 +98,7 @@ flowchart TD
 6. 全程不要读取、打印或修改我的 .env 明文密钥，完成后汇报安装结果。
 ```
 
-### 1. 环境要求
+### 环境要求
 
 - **Node.js `>= 22.12.0`**（建议使用 LTS）
 - 独立桌面版 **Antigravity Desktop**
@@ -107,35 +107,7 @@ flowchart TD
 > [!IMPORTANT]
 > 个人模型配置与 API 密钥均独立存放在用户目录 `~/.gemini/antigravity/`（Windows 为 `%USERPROFILE%\.gemini\antigravity\`），与源码仓库隔离。切勿将包含真实密钥的 `.env` 或 `hermes_models.yaml` 提交至任何仓库。
 
-### 2. 下载、构建与测试
-
-```bash
-git clone https://github.com/Chuhe2333/Antigravity-third-party-API.git
-cd Antigravity-third-party-API
-
-npm ci --ignore-scripts
-npm run build
-npm test
-npm run lint
-```
-
-### 3. 注入补丁与健康诊断
-
-```bash
-# 1. 只读兼容性预检（不改动任何客户端文件）
-node scripts/deploy.mjs --check --patch-language-server
-
-# 2. 注入模型接入引擎（原厂备份自动外置至 ~/.gemini/antigravity/patch-backups）
-node scripts/deploy.mjs --patch-language-server
-
-# 3. 只读健康诊断
-npm run doctor
-```
-
-> [!TIP]
-> **Windows 一键脚本**：双击或运行根目录的 [`repatch.bat`](repatch.bat)，脚本会自动完成编译、只读预检、关闭进程、回滚保护检查、注入补丁并重新启动 Antigravity。
-
-### 4. 配置服务商与模型
+### 配置服务商与模型
 
 启动 Antigravity 后，进入 **设置 → 模型与用量 → Hermes 模型接入**：
 1. 切换到「**提供方与密钥**」，展开内置服务商或点击「**+ 添加自定义节点**」。
@@ -153,7 +125,7 @@ VERTEX_EXPRESS_BASE_URL=https://aiplatform.googleapis.com/v1beta1/projects/<PROJ
 OPENROUTER_API_KEY=your_openrouter_api_key
 ```
 
-### 5. 升级预检与还原
+### 升级预检与还原
 
 ```bash
 # 官方客户端升级前预检
@@ -166,7 +138,7 @@ node scripts/deploy.mjs --restore
 
 ---
 
-### 6. 状态栏插件与一键重注（可选）
+### 状态栏插件与一键重注（可选）
 
 仓库内置零依赖的 Antigravity / VS Code 状态栏扩展（`extension/`），支持实时显示补丁与本地代理状态（`已注入 / 需重注 / 未注入 / 注入中 / 注入失败`），在客户端更新覆盖 `app.asar` 或 `language_server.exe` 时自动弹窗提醒，并提供一键重新注入（以及 Windows 占用时调用 `repatch.bat` 外部重启重注）：
 
