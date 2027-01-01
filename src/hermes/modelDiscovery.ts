@@ -493,8 +493,16 @@ function parseOpenAiModelList(json: Record<string, unknown> | undefined, format:
       ...(rawDisplayName ? { displayName: rawDisplayName } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
-      supportsThinking: hasReasoningParam || item.supports_thinking === true || isThinkingModelCandidate(id, format),
-      supportsVision: hasImageInput || isVisionModelCandidate(id, format),
+      supportsThinking:
+        typeof item.supports_thinking === 'boolean'
+          ? item.supports_thinking
+          : hasReasoningParam
+            ? true
+            : isThinkingModelCandidate(id, format),
+      supportsVision:
+        inputModalities.length > 0 || modality.length > 0 || typeof item.supports_vision === 'boolean'
+          ? hasImageInput
+          : isVisionModelCandidate(id, format),
       isChatModel: !isNonChatType && !isNonChatModelId(id),
       ...(supportedEfforts.length > 0 ? { supportedEfforts } : {}),
       source: 'live',

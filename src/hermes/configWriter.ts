@@ -741,47 +741,9 @@ export function listProviderStates(dataDirectory: string): ProviderUiState[] {
     });
   }
 
-  const { claimedKeyEnvs, claimedBaseEnvs } = collectClaimedEnvs(doc);
-
-  const remainingBuiltins: ProviderUiState[] = [];
-  for (const preset of HERMES_PROVIDERS) {
-    if (preset.id === 'custom') continue;
-    if (coveredBuiltinIds.has(preset.id) || seenScopes.has(preset.id)) continue;
-    const { keyEnv, secret } = resolveKeyEnvForProvider(preset.id, preset.id, undefined, dotEnv, false, claimedKeyEnvs);
-    const envBase =
-      preset.baseUrlEnvVar && !claimedBaseEnvs.has(preset.baseUrlEnvVar)
-        ? getEnvPreferDotEnv(preset.baseUrlEnvVar, dotEnv)
-        : '';
-    const effectiveUrl = envBase || preset.defaultBaseUrl;
-    const cache = effectiveUrl ? readDiscoveryCache(dataDirectory, preset.id, effectiveUrl, secret) : undefined;
-    remainingBuiltins.push({
-      scopeKey: preset.id,
-      providerId: preset.id,
-      name: preset.name,
-      description: preset.description || '',
-      apiMode: preset.apiMode,
-      baseUrl: effectiveUrl,
-      defaultBaseUrl: preset.defaultBaseUrl,
-      isBaseUrlOverridden: Boolean(
-        envBase && envBase.replace(/\/+$/, '') !== preset.defaultBaseUrl.replace(/\/+$/, ''),
-      ),
-      keyEnv,
-      keyRequired: preset.keyRequired,
-      hasApiKey: Boolean(secret),
-      maskedKey: maskSecret(secret),
-      configured: Boolean(secret),
-      isCustom: false,
-      enabled: true,
-      selectedModels: [],
-      ...(cache
-        ? { cachedModels: cache.models, cachedFetchedAt: cache.fetchedAt, cachedUsedFallback: cache.usedFallback }
-        : {}),
-    });
-  }
-
-  const configuredExtra = remainingBuiltins.filter((p) => p.configured);
-  const unconfigured = remainingBuiltins.filter((p) => !p.configured);
-  return [...results, ...configuredExtra, ...unconfigured];
+  void coveredBuiltinIds;
+  void seenScopes;
+  return results;
 }
 
 export function resolveProviderSecretForDiscovery(
@@ -1135,19 +1097,34 @@ export function deleteCustomProvider(dataDirectory: string, scopeKey: string): v
   const targetName = asString(scopeKey);
   if (!targetName) return;
   const { yamlPath, doc, header } = resolveWritableYamlPath(dataDirectory);
-  if (!Array.isArray(doc.custom_providers)) return;
-  const idx = doc.custom_providers.findIndex((item) => asString(asRecord(item)?.name) === targetName);
-  if (idx < 0) return;
-  const removed = asRecord(doc.custom_providers[idx]);
-  doc.custom_providers.splice(idx, 1);
+  let removed: Record<string, unknown> | undefined;
+
+  if (Array.isArray(doc.custom_providers)) {
+    const idx = doc.custom_providers.findIndex((item) => asString(asRecord(item)?.name) === targetName);
+    if (idx >= 0) {
+      removed = asRecord(doc.custom_providers[idx]);
+      doc.custom_providers.splice(idx, 1);
+    }
+  }
+
+  if (!removed) {
+    const providersMap = asRecord(doc.providers);
+    if (providersMap && Object.prototype.hasOwnProperty.call(providersMap, targetName)) {
+      removed = asRecord(providersMap[targetName]);
+      delete providersMap[targetName];
+      doc.providers = providersMap;
+    }
+  }
+
+  if (!removed) return;
   writeYamlDoc(yamlPath, doc, header);
-  const keyEnv = asString(removed?.key_env);
-  if (keyEnv && keyEnv.startsWith('HERMES_CUSTOM_')) {
+  const keyEnv = asString(removed.key_env ?? removed.api_key_env);
+  if (keyEnv) {
+    const remainingProviders = Object.values(asRecord(doc.providers) || {});
+    const remainingCustom = Array.isArray(doc.custom_providers) ? doc.custom_providers : [];
     const stillReferenced =
-      Object.values(asRecord(doc.providers) || {}).some(
-        (raw) => asString(asRecord(raw)?.key_env ?? asRecord(raw)?.api_key_env) === keyEnv,
-      ) ||
-      doc.custom_providers.some((raw) => asString(asRecord(raw)?.key_env ?? asRecord(raw)?.api_key_env) === keyEnv);
+      remainingProviders.some((raw) => asString(asRecord(raw)?.key_env ?? asRecord(raw)?.api_key_env) === keyEnv) ||
+      remainingCustom.some((raw) => asString(asRecord(raw)?.key_env ?? asRecord(raw)?.api_key_env) === keyEnv);
     if (!stillReferenced) {
       upsertDotEnvVars(dataDirectory, { [keyEnv]: null });
     }
@@ -1254,6 +1231,119 @@ export function toggleProviderModel(dataDirectory: string, input: ToggleModelInp
   }
 
   modelsMap[modelId] = meta;
+  entry.models = modelsMap;
+  writeYamlDoc(yamlPath, doc, header);
+  return listProviderStates(dataDirectory).find((p) => p.scopeKey === scopeKey && p.isCustom === isCustom);
+}
+
+export interface BatchToggleModelItem {
+  modelId: string;
+  enabled: boolean;
+  displayName?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  supportsThinking?: boolean;
+  supportsVision?: boolean;
+  thinkingLevels?: ThinkingLevelKey[];
+  nativeRoles?: NativeModelRole[];
+}
+
+export interface BatchToggleModelsInput {
+  scopeKey: string;
+  isCustom?: boolean;
+  items: BatchToggleModelItem[];
+}
+
+export function batchToggleProviderModels(
+  dataDirectory: string,
+  input: BatchToggleModelsInput,
+): ProviderUiState | undefined {
+  const scopeKey = asString(input.scopeKey);
+  if (!scopeKey) throw new Error('scopeKey 不能为空。');
+  const items = Array.isArray(input.items) ? input.items : [];
+  if (!items.length) {
+    return listProviderStates(dataDirectory).find((p) => p.scopeKey === scopeKey);
+  }
+
+  const dotEnv = loadHermesDotEnv(dataDirectory);
+  const { yamlPath, doc, header } = resolveWritableYamlPath(dataDirectory);
+  const isCustom =
+    input.isCustom !== undefined
+      ? Boolean(input.isCustom)
+      : !asRecord(asRecord(doc.providers)?.[scopeKey]) &&
+        Array.isArray(doc.custom_providers) &&
+        doc.custom_providers.some((item) => asString(asRecord(item)?.name) === scopeKey);
+  const { entry } = locateOrCreateProviderEntry(doc, scopeKey, isCustom, dotEnv);
+
+  const modelsMap = normalizeModelsObject(
+    entry.models,
+    asString(entry.model ?? entry.default_model ?? entry.defaultModel) || undefined,
+  );
+  delete entry.model;
+  delete entry.default_model;
+  delete entry.defaultModel;
+
+  const providerId = normalizeProviderId(asString(entry.provider) || scopeKey) || 'custom';
+  const preset = getHermesProvider(providerId);
+  const effectiveUrl = expandEnvRefs(asString(entry.base_url), dotEnv) || preset?.defaultBaseUrl || '';
+  const apiMode: HermesApiMode =
+    canonicalApiMode(asString(entry.api_mode ?? entry.apiMode)) ||
+    detectApiModeForUrl(effectiveUrl) ||
+    preset?.apiMode ||
+    'chat_completions';
+  const apiFormat = apiModeToFormat(apiMode);
+
+  let anyEnabled = false;
+  for (const item of items) {
+    const modelId = asString(item.modelId);
+    if (!modelId) continue;
+    if (!item.enabled) {
+      delete modelsMap[modelId];
+      continue;
+    }
+    anyEnabled = true;
+    const existingMeta = modelsMap[modelId] || {};
+    const meta: Record<string, unknown> = { ...existingMeta };
+    delete meta.enabled;
+
+    if (item.displayName?.trim()) meta.display_name = item.displayName.trim();
+    if (item.contextWindow && Number.isInteger(item.contextWindow) && item.contextWindow > 0) {
+      meta.context_length = item.contextWindow;
+    }
+    if (item.maxOutputTokens && Number.isInteger(item.maxOutputTokens) && item.maxOutputTokens > 0) {
+      meta.max_output_tokens = item.maxOutputTokens;
+    }
+    const vision = item.supportsVision ?? isVisionModelCandidate(modelId, apiFormat);
+    if (item.supportsVision !== undefined) meta.supports_vision = Boolean(item.supportsVision);
+    else if (vision) meta.supports_vision = true;
+
+    if (item.thinkingLevels && item.thinkingLevels.length > 0) {
+      meta.thinking_levels = THINKING_LEVEL_ORDER.filter((l) => item.thinkingLevels!.includes(l));
+      meta.supports_thinking = true;
+    } else if (meta.thinking_levels === undefined && meta.reasoning_effort === undefined) {
+      meta.thinking_levels = [...DEFAULT_THINKING_LEVELS];
+      meta.supports_thinking = true;
+    }
+
+    if (item.nativeRoles !== undefined) {
+      delete meta.nativeRoles;
+      const normalizedRoles = normalizeNativeRoles(item.nativeRoles);
+      if (normalizedRoles.length > 0) {
+        meta.native_roles = normalizedRoles;
+      } else {
+        delete meta.native_roles;
+      }
+    } else if (meta.native_roles === undefined && meta.nativeRoles === undefined) {
+      meta.native_roles = [...DEFAULT_NATIVE_ROLES];
+    }
+
+    modelsMap[modelId] = meta;
+  }
+
+  if (anyEnabled && hasUnreplacedUrlPlaceholder(effectiveUrl)) {
+    throw new Error(UNREPLACED_PROJECT_ID_ERROR);
+  }
+
   entry.models = modelsMap;
   writeYamlDoc(yamlPath, doc, header);
   return listProviderStates(dataDirectory).find((p) => p.scopeKey === scopeKey && p.isCustom === isCustom);

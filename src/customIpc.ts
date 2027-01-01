@@ -12,6 +12,8 @@ import {
   resolveProviderSecretForDiscovery,
   saveCustomProvider,
   saveProviderCredentials,
+  batchToggleProviderModels,
+  type BatchToggleModelsInput,
   toggleProviderModel,
   updateModelConfig,
   type SaveCredentialsInput,
@@ -1194,6 +1196,24 @@ export function registerCustomModelHandlers(): void {
     try {
       const input = asRecord(rawInput) as unknown as ToggleModelInput;
       const provider = toggleProviderModel(dataDir, input);
+      const status = buildStatusResponse(dataDir);
+      const liveRefresh = await refreshLiveAntigravityModels(event?.sender);
+      return {
+        success: true,
+        provider,
+        providers: listProviderStates(dataDir),
+        status,
+        liveRefresh,
+      };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle('hermes:batch-toggle-models', async (event, rawInput: unknown) => {
+    try {
+      const input = asRecord(rawInput) as unknown as BatchToggleModelsInput;
+      const provider = batchToggleProviderModels(dataDir, input);
       const status = buildStatusResponse(dataDir);
       const liveRefresh = await refreshLiveAntigravityModels(event?.sender);
       return {

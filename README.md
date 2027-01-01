@@ -1,7 +1,7 @@
 <div align="center">
 
 <p>
-  <img src="assets/antigravity-icon.svg" alt="Antigravity Icon" width="88" height="88">
+  <img src="assets/antigravity-icon.svg" alt="Antigravity Icon" width="128" height="128">
 </p>
 
 <h1>Antigravity Third-Party API</h1>
@@ -41,7 +41,7 @@
 ## 核心功能
 
 - **独立 Hermes 同构配置内核**：模型配置声明存于 `~/.gemini/antigravity/hermes_models.yaml`，API 密钥物理隔离存于 `~/.gemini/antigravity/.env`，无需 Python 或额外运行外部 Agent 服务。
-- **可视化两栏设置控制台**：在 Antigravity 设置页内嵌「已选模型与思考等级」和「提供方与密钥」双栏面板，内置 **31 个主流服务商预设**并支持自定义中转节点，提供 OpenAI / Anthropic / Gemini / Ollama 多协议自动发现、行内改名及免重启热刷新。
+- **纯自定义单页设置控制台**：在 Antigravity 设置页内嵌极简深色单页控制台（无预设模板列表、无冗余标签页），采用单行顶栏（含放大图标、节点/模型计数、`刷新` 与 `+ 添加节点`）、3 秒自动隐藏轻提示、精简底栏（`YAML / .env` 状态与快捷打开及槽位微进度条）；支持 `删除配置文件`（4 秒二次确认并自动清理孤立密钥）、合并式智能 `全选 / 取消全选` 按钮（0ms 乐观更新 + 局部 DOM 更新 + `batchToggleProviderModels` 原子批量写入，快速单选 250ms 防抖）、打开/保存密钥/刷新时非阻塞自动拉取模型（保留手动 `识别所有模型`），并忠实应用接口返回的 `name` 与能力字段（`supports_vision` / `supports_thinking` / `context_length` / `max_output_tokens`），模型名后缀直接使用自定义节点名。
 - **统一 5 档思考路由与自动降级**：保留原生 `Low / Medium / High / XHigh / Max` 五档及 `>` 二级折叠菜单，支持原生 `Orchestrator / Executor` 角色；自动拦截 HTTP `400/422`、SSE 首包与 JSON 错误并保守降级重试，按 `(apiUrl, model)` 缓存可用上限（7 天 TTL）。
 - **四协议双向翻译与容错**：支持 **OpenAI Chat / OpenAI Responses (`/v1/responses`) / Anthropic / Gemini Native（Vertex Express & AI Studio）** 四种协议；内置 `thoughtSignature` 400 自愈、确定性工具调用 ID 与前缀缓存加固、Anthropic `cache_control` 断点降级以及 Gemini 4 Long Decode 多跳续传。
 - **安全增量注入与可逆还原**：事务级修补 `app.asar` 与语言服务器，原厂备份统一外置存放于 `~/.gemini/antigravity/patch-backups`，随时支持只读预检与无损还原。
@@ -53,7 +53,7 @@
 ```mermaid
 flowchart TD
     subgraph Client["Antigravity Desktop"]
-        UI["渲染层两栏设置面板<br/>(src/customPreload.ts)"]
+        UI["渲染层纯自定义单页设置面板<br/>(src/customPreload.ts)"]
         IPC["主进程安全 IPC & 免重启热刷新<br/>(src/customIpc.ts · src/desktop.ts)"]
     end
 
@@ -80,7 +80,7 @@ flowchart TD
     Router -->|"自定义第三方模型"| Policy
     Policy --> Trans
     Trans -->|"HTTP 400/422 自动降级重试"| Policy
-    Trans -->|"HTTPS"| Upstream["31 个主流服务商 & 自定义中转节点"]
+    Trans -->|"HTTPS"| Upstream["自定义兼容节点 (OpenAI / Anthropic / Gemini)"]
 ```
 
 ---
@@ -202,7 +202,7 @@ Antigravity-third-party-API/
 ├── repatch.bat / deploy.ps1 / deploy.sh  # 跨平台部署入口
 ├── src/
 │   ├── desktop.ts / main.ts / preload.ts       # Electron 主进程与预加载挂钩
-│   ├── customPreload.ts / customIpc.ts         # 两栏设置控制台与免重启热刷新
+│   ├── customPreload.ts / customIpc.ts         # 纯自定义单页设置控制台与免重启热刷新
 │   ├── proxy.ts                                # 本地回环代理主路由与 Cloud Code 透传
 │   ├── hermes/                                 # 零依赖纯 TS Hermes 同构核心引擎
 │   ├── proxy/                                  # 协议翻译、熔断、子代理路由与安全子系统
@@ -221,7 +221,7 @@ Antigravity-third-party-API/
 | --- | --- |
 | 兼容性、外置备份与还原恢复 | [`docs/compatibility.md`](docs/compatibility.md) |
 | 配置字段、5 档思考路由与上下文压缩 | [`docs/configuration.md`](docs/configuration.md) |
-| 31 个服务商预设、端点与故障回退链 | [`docs/providers.md`](docs/providers.md) |
+| 自定义节点、协议兼容与端点说明 | [`docs/providers.md`](docs/providers.md) |
 | Gemini Vertex Express 与 AI Studio 接入指南 | [`docs/vertex-and-studio.md`](docs/vertex-and-studio.md) |
 | 模块边界与源码架构说明 | [`docs/feature-parity.md`](docs/feature-parity.md) |
 

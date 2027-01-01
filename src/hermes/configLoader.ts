@@ -17,6 +17,7 @@ import {
   DEFAULT_THINKING_LEVELS,
   detectApiModeForUrl,
   formatCompactModelDisplayName,
+  resolveShortProviderTag,
   getHermesProvider,
   isThinkingModelCandidate,
   NATIVE_THINKING_LEVEL_VALUE,
@@ -443,16 +444,25 @@ function buildCustomModels(args: BuildModelArgs): Array<{ model: CustomModel; re
     ...(pickStringRecord(entryOverrides.extra_headers ?? entryOverrides.extraHeaders) || {}),
   };
 
-  const displayName =
-    asString(entryOverrides.display_name ?? entryOverrides.displayName) ||
-    formatCompactModelDisplayName({
-      modelKey,
-      scopeKey,
-      providerId,
-      providerName: asString(providerDefaults.name),
-      apiUrl: normalizedUrl,
-      preserveNamespace,
-    });
+  const explicitDisplayName = asString(entryOverrides.display_name ?? entryOverrides.displayName);
+  const providerTag = resolveShortProviderTag({
+    scopeKey,
+    providerId,
+    providerName: asString(providerDefaults.name),
+    apiUrl: normalizedUrl,
+  });
+  const displayName = explicitDisplayName
+    ? providerTag && !/\([^)]+\)\s*$/.test(explicitDisplayName)
+      ? `${explicitDisplayName} (${providerTag})`
+      : explicitDisplayName
+    : formatCompactModelDisplayName({
+        modelKey,
+        scopeKey,
+        providerId,
+        providerName: asString(providerDefaults.name),
+        apiUrl: normalizedUrl,
+        preserveNamespace,
+      });
 
   const description =
     asString(entryOverrides.description) || asString(providerDefaults.description) || `Hermes (${source}: ${scopeKey})`;

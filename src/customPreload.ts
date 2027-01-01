@@ -182,6 +182,8 @@ const hermesAPI = {
     ipcRenderer.invoke('hermes:discover-models', payload),
   toggleModel: (payload: Record<string, unknown>): Promise<ProvidersResponse> =>
     ipcRenderer.invoke('hermes:toggle-model', payload),
+  batchToggleModels: (payload: Record<string, unknown>): Promise<ProvidersResponse> =>
+    ipcRenderer.invoke('hermes:batch-toggle-models', payload),
   updateModelThinking: (payload: Record<string, unknown>): Promise<ProvidersResponse> =>
     ipcRenderer.invoke('hermes:update-model-thinking', payload),
 };
@@ -750,16 +752,226 @@ installMendelPollerCapture();
 
 window.addEventListener('DOMContentLoaded', () => {
   let renderVersion = 0;
-  let activeTab: 'models' | 'providers' = 'models';
+  let pendingDeleteScope: string | null = null;
+  let pendingDeleteTimer: ReturnType<typeof setTimeout> | undefined;
+  let statusToastTimer: ReturnType<typeof setTimeout> | undefined;
   let providersSupported = true;
   let lastStatus: HermesStatusResult | undefined;
   let providerList: ProviderUiState[] = [];
   let providerSearchQuery = '';
-  let modelSearchQuery = '';
   let showCustomForm = false;
-  let renamingRowKey: string | null = null;
   const expandedProviders = new Set<string>();
   const discoveryByScope = new Map<string, DiscoveryResponse>();
+  const autoDiscoveredScopes = new Set<string>();
+  const discoveringScopes = new Set<string>();
+  const pendingToggleQueues = new Map<
+    string,
+    {
+      isCustom: boolean;
+      items: Map<string, Record<string, unknown>>;
+      timer?: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  function syncGlobalCounts(): void {
+    const summaryPill = document.getElementById('agy-summary-pill');
+    if (summaryPill) {
+      const nodeCount = providerList.length;
+      const selectedCount = providerList.reduce((acc, p) => acc + p.selectedModels.length, 0);
+      summaryPill.textContent = `${nodeCount} 节点 · ${selectedCount} 模型`;
+    }
+    for (const p of providerList) {
+      const card = document.querySelector<HTMLElement>(`[data-provider-card="${CSS.escape(p.scopeKey)}"]`);
+      if (!card) continue;
+      const badge = card.querySelector<HTMLElement>('.agy-badge-blue');
+      if (p.selectedModels.length > 0) {
+        if (badge) {
+          badge.textContent = `已选 ${p.selectedModels.length}`;
+        } else {
+          const left = card.querySelector('.agy-provider-head .agy-inline');
+          left?.append(element('span', 'agy-badge agy-badge-blue', `已选 ${p.selectedModels.length}`));
+        }
+      } else {
+        badge?.remove();
+      }
+    }
+  }
+
+  function applyOptimisticSelection(p: ProviderUiState, m: DiscoveredModelUi, enabled: boolean): void {
+    if (enabled) {
+      if (!p.selectedModels.some((s) => s.modelKey === m.id)) {
+        const autoAlias = (m.displayName || '').trim();
+        p.selectedModels.push({
+          modelKey: m.id,
+          externalModelName: m.id,
+          displayName: autoAlias && autoAlias.toLowerCase() !== m.id.toLowerCase() ? autoAlias : m.id,
+          contextWindow: m.contextWindow,
+          maxOutputTokens: m.maxOutputTokens,
+          supportsThinking: true,
+          supportsVision: Boolean(m.supportsVision),
+          thinkingMode: 'multi',
+          thinkingLevels: [...ALL_THINKING_LEVELS],
+          variantCount: ALL_THINKING_LEVELS.length,
+          nativeRoles: ['orchestrator', 'executor'],
+        });
+      }
+    } else {
+      p.selectedModels = p.selectedModels.filter((s) => s.modelKey !== m.id);
+    }
+    syncGlobalCounts();
+  }
+
+  async function flushPendingToggles(scopeKey: string, statusEl: HTMLElement | null, toastMsg?: string): Promise<void> {
+    const queue = pendingToggleQueues.get(scopeKey);
+    if (!queue) return;
+    if (queue.timer) {
+      clearTimeout(queue.timer);
+      queue.timer = undefined;
+    }
+    const items = [...queue.items.values()];
+    pendingToggleQueues.delete(scopeKey);
+    if (!items.length) return;
+    try {
+      const res = await hermesAPI.batchToggleModels({
+        scopeKey,
+        isCustom: queue.isCustom,
+        items,
+      });
+      if (!res.success) {
+        setStatus(statusEl, res.error || '保存模型选择失败', true);
+        await renderHermesPanel(true);
+        return;
+      }
+      if (res.providers) providerList = res.providers;
+      if (res.status) lastStatus = res.status;
+      triggerNativeModelRefresh(res.liveRefresh);
+      syncGlobalCounts();
+      if (toastMsg) {
+        setStatus(statusEl, formatStatusWithSync(toastMsg, res.liveRefresh));
+      }
+    } catch (err) {
+      setStatus(statusEl, err instanceof Error ? err.message : String(err), true);
+      await renderHermesPanel(true);
+    }
+  }
+
+  function queueModelToggle(
+    p: ProviderUiState,
+    m: DiscoveredModelUi,
+    enabled: boolean,
+    statusEl: HTMLElement | null,
+  ): void {
+    const existing = p.selectedModels.find((s) => s.modelKey === m.id);
+    const mergedRoles = enabled
+      ? Array.from(new Set([...(existing?.nativeRoles || []), 'orchestrator', 'executor']))
+      : undefined;
+    const autoAlias = (m.displayName || '').trim();
+    const itemPayload: Record<string, unknown> = {
+      modelId: m.id,
+      enabled,
+      ...(enabled
+        ? {
+            ...(autoAlias && autoAlias.toLowerCase() !== m.id.toLowerCase() ? { displayName: autoAlias } : {}),
+            ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
+            ...(m.maxOutputTokens ? { maxOutputTokens: m.maxOutputTokens } : {}),
+            ...(m.supportsVision !== undefined ? { supportsVision: m.supportsVision } : {}),
+            supportsThinking: true,
+            thinkingLevels: [...ALL_THINKING_LEVELS],
+            nativeRoles: mergedRoles,
+          }
+        : {}),
+    };
+    let queue = pendingToggleQueues.get(p.scopeKey);
+    if (!queue) {
+      queue = { isCustom: p.isCustom, items: new Map() };
+      pendingToggleQueues.set(p.scopeKey, queue);
+    }
+    queue.items.set(m.id, itemPayload);
+    if (queue.timer) clearTimeout(queue.timer);
+    queue.timer = setTimeout(() => {
+      void flushPendingToggles(p.scopeKey, statusEl);
+    }, 250);
+  }
+
+  async function syncDiscoveredAliases(
+    p: ProviderUiState,
+    models: DiscoveredModelUi[] | undefined,
+  ): Promise<boolean> {
+    if (!models?.length || !p.selectedModels.length) return false;
+    const byId = new Map(models.map((m) => [m.id, m]));
+    const updates: Array<Record<string, unknown>> = [];
+    for (const sel of p.selectedModels) {
+      if (sel.hasCustomDisplayName) continue;
+      const found = byId.get(sel.modelKey);
+      const autoAlias = (found?.displayName || '').trim();
+      if (autoAlias && autoAlias.toLowerCase() !== sel.modelKey.toLowerCase()) {
+        updates.push({
+          modelId: sel.modelKey,
+          enabled: true,
+          displayName: autoAlias,
+          ...(found?.contextWindow ? { contextWindow: found.contextWindow } : {}),
+          ...(found?.maxOutputTokens ? { maxOutputTokens: found.maxOutputTokens } : {}),
+        });
+      }
+    }
+    if (!updates.length) return false;
+    try {
+      const res = await hermesAPI.batchToggleModels({
+        scopeKey: p.scopeKey,
+        isCustom: p.isCustom,
+        items: updates,
+      });
+      if (res.success) {
+        if (res.providers) providerList = res.providers;
+        if (res.status) lastStatus = res.status;
+        triggerNativeModelRefresh(res.liveRefresh);
+        return true;
+      }
+    } catch {
+      /* ignore silent alias sync error */
+    }
+    return false;
+  }
+
+  async function autoDiscoverNode(p: ProviderUiState, force = false): Promise<void> {
+    if (!providersSupported) return;
+    if (!p.baseUrl?.trim()) return;
+    if (p.keyRequired && !p.hasApiKey) return;
+    if (discoveringScopes.has(p.scopeKey)) return;
+    if (!force && autoDiscoveredScopes.has(p.scopeKey)) return;
+    autoDiscoveredScopes.add(p.scopeKey);
+    discoveringScopes.add(p.scopeKey);
+    try {
+      const discovery = await hermesAPI.discoverModels({
+        scopeKey: p.scopeKey,
+        isCustom: p.isCustom,
+        baseUrl: p.baseUrl,
+        ...(p.isCustom ? { apiMode: p.apiMode } : {}),
+        forceRefresh: force,
+      });
+      if (discovery?.success) {
+        discoveryByScope.set(p.scopeKey, discovery);
+        if (discovery.providers) providerList = discovery.providers;
+        const latestNode = providerList.find((item) => item.scopeKey === p.scopeKey) || p;
+        await syncDiscoveredAliases(latestNode, discovery.models);
+        updatePanelVisuals();
+      }
+    } catch {
+      /* background auto-discovery fails silently; manual button shows errors */
+    } finally {
+      discoveringScopes.delete(p.scopeKey);
+    }
+  }
+
+  function autoDiscoverConfiguredProviders(force = false): void {
+    if (!providersSupported) return;
+    if (force) autoDiscoveredScopes.clear();
+    for (const p of providerList) {
+      if ((p.hasApiKey || !p.keyRequired) && p.baseUrl?.trim()) {
+        void autoDiscoverNode(p, force);
+      }
+    }
+  }
   const providerModelFilter = new Map<string, string>();
   const providerChatOnlyFilter = new Map<string, boolean>();
   const customModelsCache: { models: HermesModelSummary[]; ts: number } = { models: [], ts: 0 };
@@ -773,8 +985,26 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function setStatus(target: HTMLElement | null, text: string, error = false): void {
     if (!target) return;
-    target.textContent = text;
-    target.className = `agy-status${error ? ' agy-error' : ''}`;
+    if (statusToastTimer) {
+      clearTimeout(statusToastTimer);
+      statusToastTimer = undefined;
+    }
+    const clean = (text || '').trim();
+    if (!clean) {
+      target.textContent = '';
+      target.className = 'agy-toast';
+      return;
+    }
+    target.textContent = clean;
+    target.className = `agy-toast agy-visible${error ? ' agy-error' : ''}`;
+    if (!error) {
+      statusToastTimer = setTimeout(() => {
+        if (target.textContent === clean) {
+          target.classList.remove('agy-visible');
+        }
+        statusToastTimer = undefined;
+      }, 3000);
+    }
   }
 
   function button(
@@ -822,16 +1052,17 @@ window.addEventListener('DOMContentLoaded', () => {
     style.id = 'agy-manager-style';
     style.textContent = `
       #agy-custom-models-section {
-        --agy-bg: var(--card, #141417);
-        --agy-bg-elevated: color-mix(in srgb, var(--foreground, #ffffff) 4%, var(--agy-bg));
-        --agy-bg-subtle: color-mix(in srgb, var(--foreground, #ffffff) 2.5%, var(--agy-bg));
-        --agy-bg-hover: color-mix(in srgb, var(--foreground, #ffffff) 7%, var(--agy-bg));
-        --agy-border: color-mix(in srgb, var(--card-border, #2e2e36) 90%, transparent);
-        --agy-border-strong: color-mix(in srgb, var(--foreground, #e4e4e7) 18%, var(--agy-border));
-        --agy-text: var(--foreground, #ececf1);
-        --agy-text-muted: color-mix(in srgb, var(--agy-text) 64%, transparent);
-        --agy-text-faint: color-mix(in srgb, var(--agy-text) 46%, transparent);
+        --agy-bg: #111114;
+        --agy-bg-elevated: rgba(255, 255, 255, 0.045);
+        --agy-bg-subtle: rgba(255, 255, 255, 0.025);
+        --agy-bg-hover: rgba(255, 255, 255, 0.07);
+        --agy-border: rgba(255, 255, 255, 0.08);
+        --agy-border-strong: rgba(255, 255, 255, 0.16);
+        --agy-text: var(--foreground, #f4f4f5);
+        --agy-text-muted: rgba(244, 244, 245, 0.56);
+        --agy-text-faint: rgba(244, 244, 245, 0.36);
         --agy-accent: #3b82f6;
+        --agy-accent-hover: #2563eb;
         --agy-accent-soft: rgba(59, 130, 246, 0.14);
         --agy-accent-text: #60a5fa;
         --agy-success: #22c55e;
@@ -843,15 +1074,16 @@ window.addEventListener('DOMContentLoaded', () => {
         --agy-radius: 14px;
         --agy-radius-md: 10px;
         --agy-radius-sm: 7px;
-        font: 13px/1.55 var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+        position: relative;
+        font: 13px/1.5 var(--font-sans, "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
         color: var(--agy-text);
         box-sizing: border-box;
-        margin: 24px 0;
-        padding: 20px 22px;
+        margin: 20px 0;
+        padding: 18px 20px 14px;
         border: 1px solid var(--agy-border);
         border-radius: var(--agy-radius);
-        background: linear-gradient(180deg, color-mix(in srgb, var(--agy-text) 2%, var(--agy-bg)) 0%, var(--agy-bg) 100%);
-        box-shadow: 0 4px 20px -6px rgba(0, 0, 0, 0.28);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0%, rgba(17, 17, 20, 0.98) 100%);
+        box-shadow: 0 8px 32px -12px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
         min-width: 0;
       }
       #agy-custom-models-section *,
@@ -867,16 +1099,272 @@ window.addEventListener('DOMContentLoaded', () => {
         font-weight: 650;
         line-height: 1.3;
       }
-      .agy-toolbar, .agy-actions, .agy-row, .agy-tabs, .agy-inline {
+      .agy-toolbar, .agy-actions, .agy-row, .agy-inline {
         display: flex;
         gap: 8px;
         align-items: center;
         flex-wrap: wrap;
       }
       .agy-toolbar {
+        display: flex;
         justify-content: space-between;
         align-items: center;
-        margin-bottom: 6px;
+        flex-wrap: nowrap;
+        gap: 10px;
+        margin-bottom: 14px;
+        min-width: 0;
+      }
+      .agy-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1 1 auto;
+        overflow: hidden;
+      }
+      .agy-brand h2 {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .agy-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: nowrap;
+        flex-shrink: 0;
+      }
+      .agy-ghost-btn {
+        appearance: none;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--agy-text-muted);
+        background: transparent;
+        border: 1px solid var(--agy-border);
+        border-radius: 999px;
+        padding: 5px 11px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+      }
+      .agy-ghost-btn:hover:not(:disabled) {
+        color: var(--agy-text);
+        background: var(--agy-bg-hover);
+        border-color: var(--agy-border-strong);
+      }
+      .agy-ghost-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .agy-pill-primary {
+        appearance: none;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 550;
+        color: #ffffff;
+        background: #2563eb;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 999px;
+        padding: 5px 13px;
+        cursor: pointer;
+        white-space: nowrap;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+        transition: background 0.14s ease, transform 0.1s ease;
+      }
+      .agy-pill-primary:hover:not(:disabled) {
+        background: #3b82f6;
+      }
+      .agy-pill-primary:active:not(:disabled) {
+        transform: translateY(0.5px);
+      }
+      .agy-toast {
+        display: none;
+        align-items: center;
+        gap: 6px;
+        margin: -4px 0 10px;
+        padding: 6px 11px;
+        border-radius: var(--agy-radius-sm);
+        font-size: 11.5px;
+        line-height: 1.4;
+        color: #86efac;
+        background: rgba(34, 197, 94, 0.08);
+        border: 1px solid rgba(34, 197, 94, 0.22);
+        transition: opacity 0.2s ease;
+      }
+      .agy-toast.agy-visible {
+        display: flex;
+      }
+      .agy-toast.agy-error {
+        color: #fca5a5;
+        background: rgba(239, 68, 68, 0.08);
+        border-color: rgba(239, 68, 68, 0.26);
+      }
+      .agy-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+        padding-top: 11px;
+        border-top: 1px solid var(--agy-border);
+        font-size: 11px;
+        color: var(--agy-text-faint);
+      }
+      .agy-footer-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex-wrap: wrap;
+      }
+      .agy-footer-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: default;
+      }
+      .agy-footer-links {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .agy-link-btn {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--agy-text-muted);
+        font: inherit;
+        font-size: 11px;
+        padding: 2px 4px;
+        border-radius: 4px;
+        cursor: pointer;
+        transition: color 0.14s ease, background 0.14s ease;
+      }
+      .agy-link-btn:hover {
+        color: var(--agy-text);
+        background: var(--agy-bg-hover);
+      }
+      .agy-checklist::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      .agy-checklist::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .agy-checklist::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 999px;
+      }
+      .agy-checklist::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.22);
+      }
+      .agy-summary-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: var(--agy-bg-elevated);
+        border: 1px solid var(--agy-border);
+        font-size: 11px;
+        color: var(--agy-text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .agy-proto-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--agy-bg-elevated);
+        border: 1px solid var(--agy-border);
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--agy-text-muted);
+        letter-spacing: 0.01em;
+      }
+      .agy-key-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10.5px;
+        color: var(--agy-text-muted);
+        background: color-mix(in srgb, var(--agy-text) 5%, transparent);
+        border: 1px solid var(--agy-border);
+      }
+      .agy-key-pill.ok {
+        color: #86efac;
+        background: var(--agy-success-soft);
+        border-color: color-mix(in srgb, var(--agy-success) 30%, transparent);
+      }
+      .agy-search-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .agy-model-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .agy-model-toolbar .agy-input {
+        height: 30px;
+        padding: 0 10px;
+      }
+      .agy-model-toolbar .agy-level-chip {
+        height: 30px;
+        padding: 0 11px;
+        display: inline-flex;
+        align-items: center;
+        white-space: nowrap;
+      }
+      .agy-mini-btn {
+        appearance: none;
+        font: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        height: 30px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--agy-text-muted);
+        background: var(--agy-bg-elevated);
+        border: 1px solid var(--agy-border-strong);
+        border-radius: 999px;
+        padding: 0 12px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+      }
+      .agy-mini-btn:hover:not(:disabled) {
+        color: var(--agy-text);
+        background: var(--agy-bg-hover);
+      }
+      .agy-mini-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .agy-effort-select {
+        font: inherit;
+        font-size: 11px;
+        color: var(--agy-accent-text);
+        background: var(--agy-accent-soft);
+        border: 1px solid color-mix(in srgb, var(--agy-accent) 32%, transparent);
+        border-radius: 999px;
+        padding: 1px 7px;
+        cursor: pointer;
+        outline: none;
+      }
+      .agy-effort-select option {
+        background: #18181b;
+        color: #f4f4f5;
       }
       .agy-brand {
         display: flex;
@@ -926,38 +1414,6 @@ window.addEventListener('DOMContentLoaded', () => {
         background: var(--agy-accent);
         transition: width 0.25s ease;
       }
-      .agy-tabs {
-        display: inline-flex;
-        gap: 4px;
-        margin: 2px 0 14px;
-        padding: 3px;
-        border-radius: 10px;
-        background: var(--agy-bg-subtle);
-        border: 1px solid var(--agy-border);
-      }
-      .agy-tab {
-        appearance: none;
-        font: inherit;
-        font-size: 12.5px;
-        font-weight: 500;
-        padding: 6px 13px;
-        border-radius: 7px;
-        border: 1px solid transparent;
-        background: transparent;
-        color: var(--agy-text-muted);
-        cursor: pointer;
-        transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
-      }
-      .agy-tab:hover:not(.active) {
-        color: var(--agy-text);
-        background: color-mix(in srgb, var(--agy-text) 5%, transparent);
-      }
-      .agy-tab.active {
-        background: var(--agy-bg-elevated);
-        color: var(--agy-text);
-        border-color: var(--agy-border-strong);
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-      }
       .agy-muted {
         color: var(--agy-text-muted);
         font-size: 12px;
@@ -981,12 +1437,18 @@ window.addEventListener('DOMContentLoaded', () => {
         flex-direction: column;
         align-items: center;
         text-align: center;
-        gap: 10px;
-        padding: 28px 18px;
-        margin: 4px 0;
-        border: 1px dashed var(--agy-border-strong);
+        gap: 6px;
+        padding: 32px 20px;
+        margin: 2px 0;
+        border: 1px dashed var(--agy-border);
         border-radius: var(--agy-radius-md);
         background: var(--agy-bg-subtle);
+      }
+      .agy-empty-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--agy-text);
+        margin: 2px 0 0;
       }
       .agy-empty-icon {
         width: 38px;
@@ -1492,471 +1954,72 @@ window.addEventListener('DOMContentLoaded', () => {
     return [...groups.values()];
   }
 
-  function renderModelsTab(container: HTMLElement, statusEl: HTMLElement | null): void {
-    container.replaceChildren();
-    const res = lastStatus;
-    const models = res?.models || [];
-    if (res?.warnings?.length) {
-      for (const w of res.warnings) {
-        container.append(element('div', 'agy-status agy-error', `⚠ ${w}`));
-      }
-    }
+  // Shared helper: single checkbox, 全选, 取消全选, and manual-add all reuse this path.
 
-    const logicalGroups = groupLogicalModels(models);
-    if (!logicalGroups.length) {
-      const emptyBox = element('div', 'agy-empty-state');
-      emptyBox.append(
-        element('div', 'agy-empty-icon', '✦'),
-        element(
-          'p',
-          'agy-muted',
-          '当前未启用任何自定义模型。请切换到「提供方与密钥」自动识别并勾选模型，或编辑 hermes_models.yaml 与 .env 后点击「重新加载配置」。',
-        ),
-      );
-      if (providersSupported) {
-        emptyBox.append(
-          button(
-            '前往配置提供方',
-            () => {
-              activeTab = 'providers';
-              updatePanelVisuals();
-            },
-            statusEl,
-            true,
-          ),
-        );
-      }
-      container.append(emptyBox);
-      return;
+  async function applyModelToggle(
+    p: ProviderUiState,
+    modelId: string,
+    enabled: boolean,
+    meta?: {
+      displayName?: string;
+      contextWindow?: number;
+      maxOutputTokens?: number;
+      supportsThinking?: boolean;
+      supportsVision?: boolean;
+    },
+  ) {
+    const existing = p.selectedModels.find((m) => m.modelKey === modelId);
+    const mergedRoles = enabled
+      ? Array.from(new Set([...(existing?.nativeRoles || []), 'orchestrator', 'executor']))
+      : undefined;
+    const autoAlias = (meta?.displayName || '').trim();
+    const res = await hermesAPI.toggleModel({
+      scopeKey: p.scopeKey,
+      modelId,
+      isCustom: p.isCustom,
+      enabled,
+      ...(enabled
+        ? {
+            ...(autoAlias && autoAlias.toLowerCase() !== modelId.toLowerCase() ? { displayName: autoAlias } : {}),
+            ...(meta?.contextWindow ? { contextWindow: meta.contextWindow } : {}),
+            ...(meta?.maxOutputTokens ? { maxOutputTokens: meta.maxOutputTokens } : {}),
+            ...(meta?.supportsVision !== undefined ? { supportsVision: meta.supportsVision } : {}),
+            supportsThinking: true,
+            thinkingLevels: [...ALL_THINKING_LEVELS],
+            nativeRoles: mergedRoles,
+          }
+        : {}),
+    });
+    if (res.success) {
+      if (res.providers) providerList = res.providers;
+      if (res.status) lastStatus = res.status;
     }
-
-    if (providersSupported) {
-      const searchBar = element('div', 'agy-inline');
-      const searchInput = element('input', 'agy-input');
-      searchInput.type = 'search';
-      searchInput.placeholder = '搜索已启用模型名称或 ID...';
-      searchInput.value = modelSearchQuery;
-      searchInput.setAttribute('data-testid', 'hermes-model-search');
-      searchInput.addEventListener('input', () => {
-        modelSearchQuery = searchInput.value;
-        renderModelsListBody(listWrap, logicalGroups, statusEl);
-      });
-      searchBar.append(searchInput);
-      container.append(searchBar);
-      const hintBanner = element('div', 'agy-hint-banner');
-      hintBanner.append(
-        element('span', '', 'ℹ'),
-        element(
-          'span',
-          '',
-          '提示：设为「自由切换（二级菜单）」并保留 ≥2 个档位时，对话窗口模型选择框会自动合并成原生「模型 > Low / Medium / High / Extra / Max」二级菜单；若接口上限较低或 400 自动降级，档位旁会显示实际路由目标。',
-        ),
-      );
-      container.append(hintBanner);
-    }
-
-    const listWrap = element('div');
-    container.append(listWrap);
-    renderModelsListBody(listWrap, logicalGroups, statusEl);
+    return res;
   }
 
-  function renderModelsListBody(
-    listWrap: HTMLElement,
-    logicalGroups: LogicalModelGroup[],
-    statusEl: HTMLElement | null,
-  ): void {
-    listWrap.replaceChildren();
-    const q = modelSearchQuery.trim().toLowerCase();
-    const filtered = q
-      ? logicalGroups.filter(
-          (g) =>
-            g.displayName.toLowerCase().includes(q) ||
-            g.externalModelName.toLowerCase().includes(q) ||
-            g.provider.toLowerCase().includes(q),
-        )
-      : logicalGroups;
-
-    if (!filtered.length) {
-      listWrap.append(element('p', 'agy-muted', '没有匹配搜索条件的模型。'));
-      return;
-    }
-
-    const providerMap = new Map(providerList.map((p) => [p.scopeKey, p]));
-
-    for (const g of filtered) {
-      const row = element('div', 'agy-row');
-      row.setAttribute('data-model-row', g.groupId);
-      const info = element('div', 'agy-row-info');
-      const rowHead = element('div', 'agy-row-head');
-      const title = element('strong', '', g.displayName);
-      const badge = element('span', 'agy-badge', `${g.provider} · ${g.apiMode}`);
-
-      const providerState = g.scopeKey ? providerMap.get(g.scopeKey) : undefined;
-      const selectedMeta =
-        g.modelKey && providerState ? providerState.selectedModels.find((s) => s.modelKey === g.modelKey) : undefined;
-
-      const effectiveMode: 'multi' | 'fixed' | 'off' = selectedMeta
-        ? selectedMeta.thinkingMode
-        : g.thinkingLevels && g.thinkingLevels.length >= 2
-          ? 'multi'
-          : (g.reasoningEffort && g.reasoningEffort !== 'none') || (g.thinkingLevels && g.thinkingLevels.length === 1)
-            ? 'fixed'
-            : 'off';
-
-      const fixedKey = selectedMeta?.fixedEffort || g.reasoningEffort || 'high';
-      const fixedRouteBadge = effectiveMode === 'fixed' ? selectedMeta?.effortRoutes?.[fixedKey]?.badgeText : undefined;
-
-      const thinkingBadgeText =
-        effectiveMode === 'multi'
-          ? `${g.variantCount} 档自由切换`
-          : effectiveMode === 'fixed'
-            ? `固定: ${EFFORT_LABELS[fixedKey] || fixedKey}${fixedRouteBadge ? ` ${fixedRouteBadge}` : ''}`
-            : g.supportsThinking
-              ? '默认思考'
-              : '普通对话';
-
-      const thinkingBadge = element(
-        'span',
-        `agy-badge${effectiveMode === 'multi' ? ' agy-badge-blue' : ''}`,
-        thinkingBadgeText,
-      );
-
-      const effortText =
-        effectiveMode === 'fixed' && (selectedMeta?.fixedEffort || g.reasoningEffort)
-          ? ` · effort=${selectedMeta?.fixedEffort || g.reasoningEffort}`
-          : effectiveMode === 'multi'
-            ? ` · levels=${(g.thinkingLevels || ['low', 'medium', 'high', 'xhigh']).join('/')}`
-            : '';
-
-      const keyBadge = element(
-        'span',
-        `agy-badge${g.hasApiKey ? ' agy-badge-green' : ''}`,
-        g.hasApiKey ? 'Key 已加载' : '无 Key',
-      );
-      rowHead.append(title, badge, thinkingBadge, keyBadge);
-      const detail = element(
-        'div',
-        'agy-row-meta',
-        `${g.externalModelName} · ctx ${g.contextWindow ?? '-'} / out ${g.maxOutputTokens ?? '-'}${effortText}`,
-      );
-      info.append(rowHead, detail);
-
-      if (providersSupported && g.scopeKey && g.modelKey && providerState) {
-        const rowKey = `${g.scopeKey}::${g.modelKey}`;
-        if (renamingRowKey === rowKey) {
-          const renameBox = element('div', 'agy-rename-row');
-          const renameInput = element('input', 'agy-input');
-          renameInput.value = g.displayName;
-          renameInput.placeholder = `留空恢复默认：${selectedMeta?.defaultDisplayName || g.displayName}`;
-          renameInput.setAttribute('data-testid', 'rename-model-input');
-          const submitRename = async (nextName: string) => {
-            const res = await hermesAPI.updateModelThinking({
-              scopeKey: g.scopeKey,
-              modelKey: g.modelKey,
-              isCustom: providerState.isCustom,
-              displayName: nextName,
-            });
-            if (!res.success) {
-              setStatus(statusEl, res.error || '重命名失败', true);
-              return;
-            }
-            if (res.providers) providerList = res.providers;
-            if (res.status) lastStatus = res.status;
-            renamingRowKey = null;
-            triggerNativeModelRefresh(res.liveRefresh);
-            updatePanelVisuals();
-            setStatus(
-              statusEl,
-              formatStatusWithSync(
-                nextName ? `已重命名为「${nextName}」。` : `已恢复「${g.modelKey}」默认名称。`,
-                res.liveRefresh,
-              ),
-            );
-          };
-          const saveNameBtn = button('保存名称', () => submitRename(renameInput.value.trim()), statusEl, true);
-          saveNameBtn.setAttribute('data-testid', 'rename-model-save');
-          const resetNameBtn = button('恢复默认', () => submitRename(''), statusEl);
-          resetNameBtn.setAttribute('data-testid', 'rename-model-reset');
-          const cancelNameBtn = button(
-            '取消',
-            () => {
-              renamingRowKey = null;
-              renderModelsListBody(listWrap, logicalGroups, statusEl);
-            },
-            statusEl,
-          );
-          cancelNameBtn.setAttribute('data-testid', 'rename-model-cancel');
-          renameInput.addEventListener('keydown', (ev) => {
-            if (ev.key === 'Enter') {
-              ev.preventDefault();
-              saveNameBtn.click();
-            } else if (ev.key === 'Escape') {
-              ev.preventDefault();
-              cancelNameBtn.click();
-            }
-          });
-          renameBox.append(renameInput, saveNameBtn, resetNameBtn, cancelNameBtn);
-          info.append(renameBox);
-        }
-
-        const controls = element('div', 'agy-controls-row');
-
-        const modeSelect = element('select', 'agy-select');
-        modeSelect.setAttribute('data-testid', 'thinking-mode-select');
-        const options: Array<[string, string]> = [
-          ['multi', '自由切换（二级菜单）'],
-          ['fixed', '固定单档'],
-          ['off', '关闭思考'],
-        ];
-        for (const [val, label] of options) {
-          const opt = element('option', '', label);
-          opt.value = val;
-          opt.selected = effectiveMode === val;
-          modeSelect.append(opt);
-        }
-
-        const applyThinkingUpdate = async (
-          nextMode: 'multi' | 'fixed' | 'off',
-          levels?: string[],
-          fixedEffort?: string,
-        ) => {
-          const res = await hermesAPI.updateModelThinking({
-            scopeKey: g.scopeKey,
-            modelKey: g.modelKey,
-            isCustom: providerState.isCustom,
-            thinkingMode: nextMode,
-            ...(levels ? { thinkingLevels: levels } : {}),
-            ...(fixedEffort ? { fixedEffort } : {}),
-          });
-          if (!res.success) {
-            setStatus(statusEl, res.error || '更新思考配置失败', true);
-            return;
-          }
-          if (res.providers) providerList = res.providers;
-          if (res.status) lastStatus = res.status;
-          triggerNativeModelRefresh(res.liveRefresh);
-          updatePanelVisuals();
-          setStatus(statusEl, formatStatusWithSync(`已更新「${g.displayName}」思考设置。`, res.liveRefresh));
-        };
-
-        modeSelect.addEventListener('change', () => {
-          const next = modeSelect.value as 'multi' | 'fixed' | 'off';
-          if (next === 'multi') {
-            const seed =
-              selectedMeta?.thinkingLevels && selectedMeta.thinkingLevels.length >= 2
-                ? selectedMeta.thinkingLevels
-                : ['low', 'medium', 'high', 'xhigh'];
-            void applyThinkingUpdate('multi', seed);
-          } else if (next === 'fixed') {
-            const effort = selectedMeta?.fixedEffort || g.reasoningEffort || 'high';
-            void applyThinkingUpdate('fixed', undefined, effort);
-          } else {
-            void applyThinkingUpdate('off');
-          }
-        });
-        controls.append(modeSelect);
-
-        if (effectiveMode === 'multi') {
-          const levels = new Set(
-            selectedMeta?.thinkingLevels?.length
-              ? selectedMeta.thinkingLevels
-              : g.thinkingLevels || ['low', 'medium', 'high', 'xhigh'],
-          );
-          const effortRoutes = selectedMeta?.effortRoutes;
-          const levelsBox = element('div', 'agy-levels-box');
-          for (const lvl of ALL_THINKING_LEVELS) {
-            const route = effortRoutes?.[lvl];
-            const chip = element('label', 'agy-level-chip');
-            if (route?.reason) chip.title = route.reason;
-            const cb = element('input');
-            cb.type = 'checkbox';
-            cb.checked = levels.has(lvl);
-            cb.setAttribute('data-effort-choice', lvl);
-            cb.addEventListener('change', async () => {
-              const nextSet = new Set(levels);
-              if (cb.checked) nextSet.add(lvl);
-              else nextSet.delete(lvl);
-              if (nextSet.size < 2) {
-                cb.checked = true;
-                setStatus(statusEl, '二级菜单至少需勾选 2 个思考档位；若只需单档请切换为「固定单档」。', true);
-                return;
-              }
-              const ordered = ALL_THINKING_LEVELS.filter((item) => nextSet.has(item));
-              const allBoxes = Array.from(levelsBox.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-              allBoxes.forEach((box) => {
-                box.disabled = true;
-              });
-              try {
-                await applyThinkingUpdate('multi', [...ordered]);
-              } finally {
-                allBoxes.forEach((box) => {
-                  box.disabled = false;
-                });
-              }
-            });
-            chip.append(cb, document.createTextNode(EFFORT_LABELS[lvl] || lvl));
-            if (route?.badgeText) {
-              const tag = element(
-                'span',
-                `agy-route-tag${route.source === 'runtime' ? ' agy-route-tag-runtime' : ''}`,
-                route.badgeText,
-              );
-              tag.setAttribute('data-effort-route', lvl);
-              chip.append(tag);
-            }
-            levelsBox.append(chip);
-          }
-          info.append(controls, levelsBox);
-        } else if (effectiveMode === 'fixed') {
-          const fixedSelect = element('select', 'agy-select');
-          fixedSelect.setAttribute('data-testid', 'thinking-fixed-select');
-          const curFixed = selectedMeta?.fixedEffort || g.reasoningEffort || 'high';
-          const effortRoutes = selectedMeta?.effortRoutes;
-          for (const lvl of ALL_THINKING_LEVELS) {
-            const route = effortRoutes?.[lvl];
-            const optLabel = `${EFFORT_LABELS[lvl] || lvl}${route?.badgeText ? ` (${route.badgeText})` : ''}`;
-            const opt = element('option', '', optLabel);
-            opt.value = lvl;
-            opt.selected = curFixed === lvl;
-            if (route?.reason) opt.title = route.reason;
-            fixedSelect.append(opt);
-          }
-          fixedSelect.addEventListener('change', () => {
-            void applyThinkingUpdate('fixed', undefined, fixedSelect.value);
-          });
-          controls.append(fixedSelect);
-          info.append(controls);
-        } else {
-          info.append(controls);
-        }
-
-        const currentRoles = new Set(selectedMeta?.nativeRoles ?? g.nativeRoles ?? []);
-        const rolesBox = element('div', 'agy-levels-box');
-        rolesBox.setAttribute('data-testid', 'native-roles-box');
-        const rolesLabel = element('span', 'agy-muted', '原生角色：');
-        rolesLabel.style.alignSelf = 'center';
-        rolesBox.append(rolesLabel);
-        for (const [roleKey, roleLabel] of ALL_NATIVE_ROLES) {
-          const chip = element('label', 'agy-level-chip');
-          chip.title = `勾选后将该模型注入原生 Settings → Models → ${roleLabel} 选择器`;
-          const cb = element('input');
-          cb.type = 'checkbox';
-          cb.checked = currentRoles.has(roleKey);
-          cb.setAttribute('data-native-role', roleKey);
-          cb.addEventListener('change', async () => {
-            const nextSet = new Set(currentRoles);
-            if (cb.checked) nextSet.add(roleKey);
-            else nextSet.delete(roleKey);
-            const orderedRoles = ALL_NATIVE_ROLES.map(([key]) => key).filter((key) => nextSet.has(key));
-            const allBoxes = Array.from(rolesBox.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-            allBoxes.forEach((box) => {
-              box.disabled = true;
-            });
-            try {
-              const res = await hermesAPI.updateModelThinking({
-                scopeKey: g.scopeKey,
-                modelKey: g.modelKey,
-                isCustom: providerState.isCustom,
-                nativeRoles: orderedRoles,
-              });
-              if (!res.success) {
-                cb.checked = !cb.checked;
-                setStatus(statusEl, res.error || '更新原生角色设置失败', true);
-                return;
-              }
-              if (res.providers) providerList = res.providers;
-              if (res.status) lastStatus = res.status;
-              triggerNativeModelRefresh(res.liveRefresh);
-              updatePanelVisuals();
-              setStatus(
-                statusEl,
-                formatStatusWithSync(
-                  orderedRoles.length
-                    ? `已更新「${g.displayName}」原生角色：${orderedRoles.join(' / ')}。`
-                    : `已取消「${g.displayName}」的原生 Orchestrator / Executor 角色。`,
-                  res.liveRefresh,
-                ),
-              );
-            } finally {
-              allBoxes.forEach((box) => {
-                box.disabled = false;
-              });
-            }
-          });
-          chip.append(cb, document.createTextNode(roleLabel));
-          rolesBox.append(chip);
-        }
-        info.append(rolesBox);
-
-        const renameBtn = button(
-          renamingRowKey === rowKey ? '收起改名' : '改名',
-          () => {
-            renamingRowKey = renamingRowKey === rowKey ? null : rowKey;
-            renderModelsListBody(listWrap, logicalGroups, statusEl);
-          },
-          statusEl,
-        );
-        renameBtn.setAttribute('data-testid', 'rename-model-btn');
-
-        const removeBtn = button(
-          '移除',
-          async () => {
-            const res = await hermesAPI.toggleModel({
-              scopeKey: g.scopeKey,
-              modelId: g.modelKey,
-              isCustom: providerState.isCustom,
-              enabled: false,
-            });
-            if (!res.success) {
-              setStatus(statusEl, res.error || '移除失败', true);
-              return;
-            }
-            if (res.providers) providerList = res.providers;
-            if (res.status) lastStatus = res.status;
-            if (renamingRowKey === rowKey) renamingRowKey = null;
-            triggerNativeModelRefresh(res.liveRefresh);
-            updatePanelVisuals();
-            setStatus(statusEl, formatStatusWithSync(`已从对话窗口移除「${g.displayName}」。`, res.liveRefresh));
-          },
-          statusEl,
-        );
-        removeBtn.classList.add('agy-btn-danger');
-        const rowActions = element('div', 'agy-row-actions');
-        rowActions.append(renameBtn, removeBtn);
-        row.append(info, rowActions);
-      } else {
-        row.append(info);
-      }
-
-      listWrap.append(row);
-    }
-  }
-
-  function renderProvidersTab(container: HTMLElement, statusEl: HTMLElement | null): void {
+    function renderProvidersTab(container: HTMLElement, statusEl: HTMLElement | null): void {
     container.replaceChildren();
     if (!providersSupported) {
       container.append(element('p', 'agy-muted', '当前运行环境仅启用只读状态视图。'));
       return;
     }
 
-    const topBar = element('div', 'agy-inline');
-    const searchInput = element('input', 'agy-input');
-    searchInput.type = 'search';
-    searchInput.placeholder = '搜索提供方（如 nvidia、xiaomi、gemini、openrouter...）';
-    searchInput.value = providerSearchQuery;
-    searchInput.setAttribute('data-testid', 'hermes-provider-search');
+    const headerAddBtn = document.getElementById('agy-add-custom-header-btn');
+    if (headerAddBtn) {
+      headerAddBtn.textContent = showCustomForm ? '收起' : '+ 添加节点';
+    }
 
-    const addCustomBtn = button(
-      showCustomForm ? '收起自定义节点' : '+ 添加自定义节点',
-      () => {
-        showCustomForm = !showCustomForm;
-        renderProvidersTab(container, statusEl);
-      },
-      statusEl,
-    );
-    addCustomBtn.setAttribute('data-testid', 'add-custom-provider-btn');
-    topBar.append(searchInput, addCustomBtn);
-    container.append(topBar);
+    let searchInput: HTMLInputElement | null = null;
+    if (providerList.length > 1 || providerSearchQuery.trim()) {
+      const searchRow = element('div', 'agy-search-row');
+      searchInput = element('input', 'agy-input');
+      searchInput.type = 'search';
+      searchInput.placeholder = '搜索已添加的节点或模型...';
+      searchInput.value = providerSearchQuery;
+      searchInput.setAttribute('data-testid', 'hermes-provider-search');
+      searchRow.append(searchInput);
+      container.append(searchRow);
+    }
 
     if (showCustomForm) {
       const form = element('div', 'agy-form-card');
@@ -2030,10 +2093,13 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const listBox = element('div');
     container.append(listBox);
-    searchInput.addEventListener('input', () => {
-      providerSearchQuery = searchInput.value;
-      renderProviderCards(listBox, statusEl);
-    });
+    if (searchInput) {
+      const inputEl = searchInput;
+      inputEl.addEventListener('input', () => {
+        providerSearchQuery = inputEl.value;
+        renderProviderCards(listBox, statusEl);
+      });
+    }
     renderProviderCards(listBox, statusEl);
   }
 
@@ -2046,12 +2112,25 @@ window.addEventListener('DOMContentLoaded', () => {
             p.name.toLowerCase().includes(q) ||
             p.scopeKey.toLowerCase().includes(q) ||
             p.providerId.toLowerCase().includes(q) ||
-            p.baseUrl.toLowerCase().includes(q),
+            p.baseUrl.toLowerCase().includes(q) ||
+            p.selectedModels.some(
+              (m) => m.modelKey.toLowerCase().includes(q) || m.displayName.toLowerCase().includes(q),
+            ),
         )
       : providerList;
 
     if (!visible.length) {
-      listBox.append(element('p', 'agy-muted', '未找到匹配的提供方。'));
+      if (q) {
+        listBox.append(element('p', 'agy-muted', '未找到匹配的节点或模型。'));
+      } else {
+        const empty = element('div', 'agy-empty-state');
+        empty.append(
+          element('div', 'agy-empty-icon', '+'),
+          element('div', 'agy-empty-title', '还没有自定义节点'),
+          element('p', 'agy-muted', '点击右上角「+ 添加节点」，添加兼容 OpenAI / Anthropic / Gemini 的节点后即可拉取模型。'),
+        );
+        listBox.append(empty);
+      }
       return;
     }
 
@@ -2067,21 +2146,28 @@ window.addEventListener('DOMContentLoaded', () => {
       const left = element('span', 'agy-inline');
       const dot = element('span', `agy-dot${p.configured ? ' active' : ''}`);
       const title = element('strong', '', p.name);
-      left.append(dot, title);
+      const protoLabel =
+        p.apiMode === 'anthropic_messages'
+          ? 'Anthropic'
+          : p.apiMode === 'gemini_native'
+            ? 'Gemini'
+            : p.apiMode === 'codex_responses'
+              ? 'Responses'
+              : 'Chat';
+      left.append(dot, title, element('span', 'agy-proto-tag', protoLabel));
       if (p.selectedModels.length > 0) {
         left.append(element('span', 'agy-badge agy-badge-blue', `已选 ${p.selectedModels.length}`));
       }
-      if (p.isCustom) {
-        left.append(element('span', 'agy-badge', '自定义'));
-      } else if (!p.keyRequired) {
-        left.append(element('span', 'agy-badge', '本地'));
-      }
 
-      const right = element(
+      const right = element('span', 'agy-provider-right');
+      const keyPill = element(
         'span',
-        'agy-provider-right',
-        `${p.maskedKey || (p.keyRequired ? `粘贴 ${p.name} 密钥` : '免密钥 / 本地')} ${isExpanded ? '▲' : '▼'}`,
+        `agy-key-pill${p.hasApiKey ? ' ok' : ''}`,
+        p.maskedKey || (p.keyRequired ? '未填密钥' : '免密钥'),
       );
+      const chevron = element('span', '', isExpanded ? '▲' : '▼');
+      chevron.style.fontSize = '10px';
+      right.append(keyPill, chevron);
       head.append(left, right);
       head.addEventListener('click', () => {
         if (expandedProviders.has(p.scopeKey)) expandedProviders.delete(p.scopeKey);
@@ -2093,7 +2179,6 @@ window.addEventListener('DOMContentLoaded', () => {
       if (isExpanded) {
         const body = element('div', 'agy-provider-body');
         body.setAttribute('data-provider-body', p.scopeKey);
-        if (p.description) body.append(element('p', 'agy-muted', p.description));
 
         const keyField = element('div', 'agy-field');
         keyField.append(element('span', 'agy-field-label', `API 密钥（存储于 .env → ${p.keyEnv}）`));
@@ -2148,6 +2233,8 @@ window.addEventListener('DOMContentLoaded', () => {
           if (!silentSuccess) {
             updatePanelVisuals();
             setStatus(statusEl, formatStatusWithSync(`已保存「${p.name}」的密钥与接口地址。`, res.liveRefresh));
+            const updatedNode = providerList.find((item) => item.scopeKey === p.scopeKey);
+            if (updatedNode) void autoDiscoverNode(updatedNode, true);
           }
           return true;
         };
@@ -2180,6 +2267,10 @@ window.addEventListener('DOMContentLoaded', () => {
             });
             discoveryByScope.set(p.scopeKey, discovery);
             if (discovery.providers) providerList = discovery.providers;
+            const latestNodeAfterDiscover = providerList.find((item) => item.scopeKey === p.scopeKey) || p;
+            if (discovery.success) {
+              await syncDiscoveredAliases(latestNodeAfterDiscover, discovery.models);
+            }
             updatePanelVisuals();
             if (discovery.success) {
               setStatus(
@@ -2195,52 +2286,50 @@ window.addEventListener('DOMContentLoaded', () => {
           true,
         );
 
-        keyRow.append(keyInput, saveBtn, discoverBtn);
-        if (p.hasApiKey) {
-          keyRow.append(
-            button(
-              '清除密钥',
-              async () => {
-                const res = await hermesAPI.saveProviderCredentials({
-                  scopeKey: p.scopeKey,
-                  isCustom: p.isCustom,
-                  clearApiKey: true,
-                });
-                if (!res.success) {
-                  setStatus(statusEl, res.error || '清除密钥失败', true);
-                  return;
+        const deleteCfgBtn = button(
+          pendingDeleteScope === p.scopeKey ? '确认删除？' : '删除配置文件',
+          async () => {
+            if (pendingDeleteScope !== p.scopeKey) {
+              pendingDeleteScope = p.scopeKey;
+              if (pendingDeleteTimer) clearTimeout(pendingDeleteTimer);
+              pendingDeleteTimer = setTimeout(() => {
+                if (pendingDeleteScope === p.scopeKey) {
+                  pendingDeleteScope = null;
+                  updatePanelVisuals();
                 }
-                if (res.providers) providerList = res.providers;
-                if (res.status) lastStatus = res.status;
-                triggerNativeModelRefresh(res.liveRefresh);
-                updatePanelVisuals();
-                setStatus(statusEl, formatStatusWithSync(`已清除「${p.name}」的密钥。`, res.liveRefresh));
-              },
-              statusEl,
-            ),
-          );
-        }
-        if (p.isCustom) {
-          keyRow.append(
-            button(
-              '删除节点',
-              async () => {
-                const res = await hermesAPI.deleteCustomProvider(p.scopeKey);
-                if (!res.success) {
-                  setStatus(statusEl, res.error || '删除节点失败', true);
-                  return;
-                }
-                expandedProviders.delete(p.scopeKey);
-                if (res.providers) providerList = res.providers;
-                if (res.status) lastStatus = res.status;
-                triggerNativeModelRefresh(res.liveRefresh);
-                updatePanelVisuals();
-                setStatus(statusEl, formatStatusWithSync(`已删除自定义节点「${p.name}」。`, res.liveRefresh));
-              },
-              statusEl,
-            ),
-          );
-        }
+              }, 4000);
+              deleteCfgBtn.textContent = '确认删除？';
+              setStatus(
+                statusEl,
+                `再次点击「确认删除？」将从 hermes_models.yaml 和 .env 中删除「${p.name}」的配置文件与密钥。`,
+              );
+              return;
+            }
+            if (pendingDeleteTimer) {
+              clearTimeout(pendingDeleteTimer);
+              pendingDeleteTimer = undefined;
+            }
+            pendingDeleteScope = null;
+            const res = await hermesAPI.deleteCustomProvider(p.scopeKey);
+            if (!res.success) {
+              setStatus(statusEl, res.error || '删除配置文件失败', true);
+              return;
+            }
+            expandedProviders.delete(p.scopeKey);
+            discoveryByScope.delete(p.scopeKey);
+            providerModelFilter.delete(p.scopeKey);
+            providerChatOnlyFilter.delete(p.scopeKey);
+            if (res.providers) providerList = res.providers;
+            if (res.status) lastStatus = res.status;
+            triggerNativeModelRefresh(res.liveRefresh);
+            updatePanelVisuals();
+            setStatus(statusEl, formatStatusWithSync(`已删除「${p.name}」的配置文件与对应密钥。`, res.liveRefresh));
+          },
+          statusEl,
+        );
+        deleteCfgBtn.classList.add('agy-btn-danger');
+        deleteCfgBtn.setAttribute('data-testid', `delete-config-${p.scopeKey}`);
+        keyRow.append(keyInput, saveBtn, discoverBtn, deleteCfgBtn);
 
         keyField.append(keyRow);
         if (cardModeSelect) {
@@ -2261,25 +2350,18 @@ window.addEventListener('DOMContentLoaded', () => {
         const addManual = async () => {
           const modelId = manualInput.value.trim();
           if (!modelId) return;
-          const res = await hermesAPI.toggleModel({
-            scopeKey: p.scopeKey,
-            modelId,
-            isCustom: p.isCustom,
-            enabled: true,
-          });
+          const res = await applyModelToggle(p, modelId, true);
           if (!res.success) {
             setStatus(statusEl, res.error || '添加模型失败', true);
             return;
           }
           manualInput.value = '';
-          if (res.providers) providerList = res.providers;
-          if (res.status) lastStatus = res.status;
           triggerNativeModelRefresh(res.liveRefresh);
           updatePanelVisuals();
           setStatus(
             statusEl,
             formatStatusWithSync(
-              `已添加并启用模型「${modelId}」（可在「已选模型与思考等级」中调整思考等级）。`,
+              `已添加并启用模型「${modelId}」。`,
               res.liveRefresh,
             ),
           );
@@ -2323,8 +2405,7 @@ window.addEventListener('DOMContentLoaded', () => {
         }
 
         if (combinedList.length > 0) {
-          const filterBar = element('div', 'agy-inline');
-          filterBar.style.marginTop = '10px';
+          const filterBar = element('div', 'agy-model-toolbar');
           const filterInput = element('input', 'agy-input');
           filterInput.type = 'search';
           filterInput.setAttribute('data-role', 'model-filter');
@@ -2338,20 +2419,74 @@ window.addEventListener('DOMContentLoaded', () => {
           chatOnlyCb.checked = chatOnly;
           chatOnlyLabel.append(chatOnlyCb, document.createTextNode('仅显示对话模型'));
 
-          filterBar.append(filterInput, chatOnlyLabel);
-          body.append(filterBar);
-
-          const checklist = element('div', 'agy-checklist');
-          const renderChecklist = () => {
-            checklist.replaceChildren();
+          const getVisibleItems = (): DiscoveredModelUi[] => {
             const fq = (providerModelFilter.get(p.scopeKey) || '').trim().toLowerCase();
             const onlyChat = providerChatOnlyFilter.get(p.scopeKey) ?? false;
-            const visibleItems = combinedList.filter((m) => {
+            return combinedList.filter((m) => {
               if (onlyChat && !m.isChatModel && !selectedMap.has(m.id)) return false;
               if (fq && !m.id.toLowerCase().includes(fq) && !(m.displayName || '').toLowerCase().includes(fq))
                 return false;
               return true;
             });
+          };
+
+          const toggleAllBtn = document.createElement('button');
+          toggleAllBtn.type = 'button';
+          toggleAllBtn.className = 'agy-mini-btn';
+          toggleAllBtn.setAttribute('data-testid', 'toggle-all-models-btn');
+
+          const syncToggleAllLabel = () => {
+            const items = getVisibleItems();
+            const allSelected = items.length > 0 && items.every((m) => selectedMap.has(m.id));
+            toggleAllBtn.textContent = allSelected ? '取消全选' : '全选';
+            toggleAllBtn.disabled = items.length === 0;
+          };
+
+          toggleAllBtn.addEventListener('click', () => {
+            if (toggleAllBtn.disabled) return;
+            const items = getVisibleItems();
+            if (!items.length) return;
+            const allSelected = items.every((m) => selectedMap.has(m.id));
+            const targetEnabled = !allSelected;
+            const targets = allSelected
+              ? items.filter((m) => selectedMap.has(m.id))
+              : items.filter((m) => !selectedMap.has(m.id));
+            if (!targets.length) return;
+
+            // 1) Instant frame-0 optimistic UI update (no scroll jump, no full DOM teardown)
+            for (const m of targets) {
+              applyOptimisticSelection(p, m, targetEnabled);
+              if (targetEnabled) {
+                selectedMap.set(m.id, p.selectedModels.find((s) => s.modelKey === m.id)!);
+              } else {
+                selectedMap.delete(m.id);
+              }
+              const rowCb = checklist.querySelector<HTMLInputElement>(
+                `[data-model-check="${CSS.escape(m.id)}"] input[type="checkbox"]`,
+              );
+              if (rowCb) rowCb.checked = targetEnabled;
+              queueModelToggle(p, m, targetEnabled, statusEl);
+            }
+            syncToggleAllLabel();
+
+            // 2) Flush as 1 single atomic YAML write immediately
+            void flushPendingToggles(
+              p.scopeKey,
+              statusEl,
+              targetEnabled
+                ? `已全选 ${targets.length} 个当前筛选模型。`
+                : `已取消勾选 ${targets.length} 个当前筛选模型。`,
+            );
+          });
+
+          syncToggleAllLabel();
+          filterBar.append(filterInput, toggleAllBtn, chatOnlyLabel);
+          body.append(filterBar);
+
+          const checklist = element('div', 'agy-checklist');
+          const renderChecklist = () => {
+            checklist.replaceChildren();
+            const visibleItems = getVisibleItems();
             if (!visibleItems.length) {
               checklist.append(
                 element('div', 'agy-muted', '当前筛选条件下无匹配模型（可取消勾选“仅显示对话模型”查看全部）。'),
@@ -2366,60 +2501,104 @@ window.addEventListener('DOMContentLoaded', () => {
               cb.type = 'checkbox';
               const selected = selectedMap.get(m.id);
               cb.checked = Boolean(selected);
-              cb.addEventListener('change', async () => {
-                cb.disabled = true;
-                try {
-                  const res = await hermesAPI.toggleModel({
-                    scopeKey: p.scopeKey,
-                    modelId: m.id,
-                    enabled: cb.checked,
-                    isCustom: p.isCustom,
-                    contextWindow: m.contextWindow,
-                    maxOutputTokens: m.maxOutputTokens,
-                    supportsThinking: m.supportsThinking,
-                    supportsVision: m.supportsVision,
-                  });
-                  if (!res.success) {
-                    cb.checked = !cb.checked;
-                    setStatus(statusEl, res.error || '切换模型失败', true);
-                    return;
-                  }
-                  if (res.providers) providerList = res.providers;
-                  if (res.status) lastStatus = res.status;
-                  triggerNativeModelRefresh(res.liveRefresh);
-                  updatePanelVisuals();
-                  setStatus(
-                    statusEl,
-                    formatStatusWithSync(
-                      cb.checked
-                        ? `已启用「${m.id}」并加入对话窗口${m.supportsThinking ? '（已自动开启 4 档思考菜单）' : ''}。`
-                        : `已取消勾选「${m.id}」。`,
-                      res.liveRefresh,
-                    ),
-                  );
-                } finally {
-                  cb.disabled = false;
+              cb.addEventListener('change', () => {
+                const enabled = cb.checked;
+                applyOptimisticSelection(p, m, enabled);
+                if (enabled) {
+                  selectedMap.set(m.id, p.selectedModels.find((s) => s.modelKey === m.id)!);
+                } else {
+                  selectedMap.delete(m.id);
                 }
+                syncToggleAllLabel();
+                queueModelToggle(p, m, enabled, statusEl);
               });
-              const idSpan = element('strong', '', m.id);
-              label.append(cb, idSpan);
               const cleanDisplayName = (m.displayName || '').trim();
-              if (
-                cleanDisplayName &&
+              const hasAutoName =
+                Boolean(cleanDisplayName) &&
                 cleanDisplayName.toLowerCase() !== m.id.toLowerCase() &&
-                !cleanDisplayName.toLowerCase().startsWith(`${m.id.toLowerCase()} (`)
-              ) {
-                const aliasSpan = element('span', 'agy-muted', `· ${cleanDisplayName}`);
-                aliasSpan.style.fontSize = '12px';
-                label.append(aliasSpan);
+                !cleanDisplayName.toLowerCase().startsWith(`${m.id.toLowerCase()} (`);
+              const primaryLabel = hasAutoName ? cleanDisplayName : m.id;
+              const idSpan = element('strong', '', primaryLabel);
+              label.append(cb, idSpan);
+              if (hasAutoName) {
+                const rawIdSpan = element('span', 'agy-muted', `· ${m.id}`);
+                rawIdSpan.style.fontSize = '11.5px';
+                label.append(rawIdSpan);
               }
+
               const metaWrap = element('span', 'agy-inline');
               if (m.supportsThinking) metaWrap.append(element('span', 'agy-badge', '思考'));
               if (m.supportsVision) metaWrap.append(element('span', 'agy-badge', '视觉'));
               if (m.contextWindow)
                 metaWrap.append(element('span', 'agy-badge', `${Math.round(m.contextWindow / 1024)}K`));
-              if (selected?.thinkingMode === 'multi') {
-                metaWrap.append(element('span', 'agy-badge agy-badge-blue', `${selected.variantCount}档菜单`));
+              if (selected) {
+                const effortSelect = element('select', 'agy-effort-select');
+                effortSelect.setAttribute('data-testid', `effort-select-${m.id}`);
+                effortSelect.title = '切换思考等级模式';
+                const effortOptions: Array<[string, string]> = [
+                  ['multi', selected.variantCount ? `${selected.variantCount}档菜单` : '多档菜单'],
+                  ['off', '关闭思考'],
+                  ['low', 'Low'],
+                  ['medium', 'Medium'],
+                  ['high', 'High'],
+                  ['xhigh', 'Extra'],
+                  ['max', 'Max'],
+                ];
+                const currentVal =
+                  selected.thinkingMode === 'multi'
+                    ? 'multi'
+                    : selected.thinkingMode === 'fixed'
+                      ? selected.fixedEffort || 'high'
+                      : 'off';
+                for (const [val, label] of effortOptions) {
+                  const opt = element('option', '', label);
+                  opt.value = val;
+                  opt.selected = val === currentVal;
+                  effortSelect.append(opt);
+                }
+                effortSelect.addEventListener('click', (e) => e.stopPropagation());
+                effortSelect.addEventListener('change', async () => {
+                  const chosen = effortSelect.value;
+                  effortSelect.disabled = true;
+                  try {
+                    const res = await hermesAPI.updateModelThinking(
+                      chosen === 'multi'
+                        ? {
+                            scopeKey: p.scopeKey,
+                            modelKey: m.id,
+                            isCustom: p.isCustom,
+                            thinkingMode: 'multi',
+                            thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+                          }
+                        : chosen === 'off'
+                          ? {
+                              scopeKey: p.scopeKey,
+                              modelKey: m.id,
+                              isCustom: p.isCustom,
+                              thinkingMode: 'off',
+                            }
+                          : {
+                              scopeKey: p.scopeKey,
+                              modelKey: m.id,
+                              isCustom: p.isCustom,
+                              thinkingMode: 'fixed',
+                              fixedEffort: chosen as 'low' | 'medium' | 'high' | 'xhigh' | 'max',
+                            },
+                    );
+                    if (!res.success) {
+                      setStatus(statusEl, res.error || '更新思考等级失败', true);
+                      return;
+                    }
+                    if (res.providers) providerList = res.providers;
+                    if (res.status) lastStatus = res.status;
+                    triggerNativeModelRefresh(res.liveRefresh);
+                    updatePanelVisuals();
+                    setStatus(statusEl, formatStatusWithSync(`已更新「${m.id}」思考等级。`, res.liveRefresh));
+                  } finally {
+                    effortSelect.disabled = false;
+                  }
+                });
+                metaWrap.append(effortSelect);
               }
               item.append(label, metaWrap);
               checklist.append(item);
@@ -2428,10 +2607,12 @@ window.addEventListener('DOMContentLoaded', () => {
 
           filterInput.addEventListener('input', () => {
             providerModelFilter.set(p.scopeKey, filterInput.value);
+            syncToggleAllLabel();
             renderChecklist();
           });
           chatOnlyCb.addEventListener('change', () => {
             providerChatOnlyFilter.set(p.scopeKey, chatOnlyCb.checked);
+            syncToggleAllLabel();
             renderChecklist();
           });
           renderChecklist();
@@ -2459,58 +2640,49 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function updatePanelVisuals(): void {
     const content = document.getElementById('agy-custom-models-content');
-    const pathsBox = document.getElementById('agy-hermes-paths');
+    const footerStatus = document.getElementById('agy-footer-status');
     const slotBadge = document.getElementById('agy-slot-badge');
     const statusEl = document.getElementById('agy-main-status');
-    const modelsTabBtn = document.querySelector<HTMLButtonElement>('[data-agy-tab="models"]');
-    const providersTabBtn = document.querySelector<HTMLButtonElement>('[data-agy-tab="providers"]');
-    if (!content || !pathsBox) return;
+
+    if (!content) return;
 
     const res = lastStatus;
-    pathsBox.replaceChildren();
-    if (res) {
-      const yamlRow = element('div', 'agy-path-row');
-      yamlRow.append(
+    const summaryPill = document.getElementById('agy-summary-pill');
+    if (summaryPill) {
+      const nodeCount = providerList.length;
+      const selectedCount = providerList.reduce((acc, p) => acc + p.selectedModels.length, 0);
+      summaryPill.textContent = `${nodeCount} 节点 · ${selectedCount} 模型`;
+    }
+    if (footerStatus && res) {
+      footerStatus.replaceChildren();
+      const yamlChip = element('span', 'agy-footer-status');
+      yamlChip.title = res.yamlPath || 'hermes_models.yaml';
+      yamlChip.append(
         element('span', `agy-path-dot${res.yamlExists ? ' ready' : ''}`),
-        element('span', '', `YAML 配置：${res.yamlPath || ''} (${res.yamlExists ? '已就绪' : '未创建'})`),
+        element('span', '', `YAML ${res.yamlExists ? '已就绪' : '未创建'}`),
       );
-      const envRow = element('div', 'agy-path-row');
-      envRow.append(
+      const envChip = element('span', 'agy-footer-status');
+      envChip.title = res.envPath || '.env';
+      envChip.append(
         element('span', `agy-path-dot${res.envExists ? ' ready' : ''}`),
-        element('span', '', `密钥文件：${res.envPath || ''} (${res.envExists ? '已就绪' : '未创建'})`),
+        element('span', '', `.env ${res.envExists ? '已就绪' : '未创建'}`),
       );
-      pathsBox.append(yamlRow, envRow);
-      if (slotBadge && res.slotUsage) {
-        slotBadge.replaceChildren();
-        const used = res.slotUsage.used || 0;
-        const cap = res.slotUsage.capacity || 1;
-        const pct = Math.min(100, Math.round((used / cap) * 100));
-        const bar = element('span', 'agy-slot-bar');
-        const fill = element('span', 'agy-slot-fill');
-        fill.style.width = `${pct}%`;
-        bar.append(fill);
-        slotBadge.append(element('span', '', `原生槽位 ${used}/${res.slotUsage.capacity}`), bar);
-      }
+      footerStatus.append(yamlChip, element('span', '', '·'), envChip);
+    }
+    if (slotBadge && res?.slotUsage) {
+      slotBadge.replaceChildren();
+      const used = res.slotUsage.used || 0;
+      const cap = res.slotUsage.capacity || 1;
+      const pct = Math.min(100, Math.round((used / cap) * 100));
+      slotBadge.title = `原生槽位使用情况：${used} / ${cap}`;
+      const bar = element('span', 'agy-slot-bar');
+      const fill = element('span', 'agy-slot-fill');
+      fill.style.width = `${pct}%`;
+      bar.append(fill);
+      slotBadge.append(bar, element('span', '', `${used}/${cap}`));
     }
 
-    const logicalCount = groupLogicalModels(res?.models || []).length;
-    const configuredCount = providerList.filter((p) => p.configured).length;
-    if (modelsTabBtn) {
-      modelsTabBtn.textContent = `已选模型与思考等级 (${logicalCount})`;
-      modelsTabBtn.className = `agy-tab${activeTab === 'models' ? ' active' : ''}`;
-    }
-    if (providersTabBtn) {
-      providersTabBtn.textContent = providersSupported
-        ? `提供方与密钥 (${configuredCount}/${providerList.length})`
-        : '提供方与密钥';
-      providersTabBtn.className = `agy-tab${activeTab === 'providers' ? ' active' : ''}`;
-    }
-
-    if (activeTab === 'models') {
-      renderModelsTab(content, statusEl);
-    } else {
-      renderProvidersTab(content, statusEl);
-    }
+    renderProvidersTab(content, statusEl);
   }
 
   async function renderHermesPanel(reload = false): Promise<void> {
@@ -2552,6 +2724,7 @@ window.addEventListener('DOMContentLoaded', () => {
       }
 
       updatePanelVisuals();
+      autoDiscoverConfiguredProviders(reload);
 
       if (reload && statusEl) {
         triggerNativeModelRefresh(lastStatus?.liveRefresh);
@@ -2583,7 +2756,7 @@ window.addEventListener('DOMContentLoaded', () => {
     section.id = 'agy-custom-models-section';
     section.setAttribute('aria-label', 'Hermes Models');
 
-    const status = element('div', 'agy-status');
+    const status = element('div', 'agy-toast');
     status.id = 'agy-main-status';
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
@@ -2592,63 +2765,67 @@ window.addEventListener('DOMContentLoaded', () => {
     const titleWrap = element('div', 'agy-brand');
     const iconBox = element('span', 'agy-brand-icon');
     iconBox.innerHTML =
-      '<img src="data:image/png;base64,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" alt="Antigravity" width="18" height="18" style="display:block;width:18px;height:18px;object-fit:contain" />';
-    const slotBadge = element('span', 'agy-slot-wrap');
-    slotBadge.id = 'agy-slot-badge';
-    titleWrap.append(iconBox, element('h2', '', 'Hermes 模型接入（本地独立配置）'), slotBadge);
-    const reloadBtn = button('重新加载配置', () => renderHermesPanel(true), status, true);
+      '<img src="data:image/png;base64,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" alt="Antigravity" width="22" height="22" style="display:block;width:22px;height:22px;object-fit:contain" />';
+    const summaryPill = element('span', 'agy-summary-pill', '0 节点 · 0 模型');
+    summaryPill.id = 'agy-summary-pill';
+    titleWrap.append(iconBox, element('h2', '', 'Hermes 模型接入'), summaryPill);
+
+    const headerActions = element('div', 'agy-header-actions');
+    const reloadBtn = element('button', 'agy-ghost-btn', '刷新');
+    reloadBtn.type = 'button';
     reloadBtn.id = 'agy-reload-hermes';
-    header.append(titleWrap, reloadBtn);
-
-    const tabs = element('div', 'agy-tabs');
-    const modelsTabBtn = element('button', 'agy-tab active', '已选模型与思考等级');
-    modelsTabBtn.type = 'button';
-    modelsTabBtn.setAttribute('data-agy-tab', 'models');
-    modelsTabBtn.addEventListener('click', () => {
-      activeTab = 'models';
-      updatePanelVisuals();
+    reloadBtn.title = '重新加载配置';
+    reloadBtn.addEventListener('click', async () => {
+      if (reloadBtn.disabled) return;
+      reloadBtn.disabled = true;
+      try {
+        await renderHermesPanel(true);
+      } finally {
+        reloadBtn.disabled = false;
+      }
     });
 
-    const providersTabBtn = element('button', 'agy-tab', '提供方与密钥');
-    providersTabBtn.type = 'button';
-    providersTabBtn.setAttribute('data-agy-tab', 'providers');
-    providersTabBtn.addEventListener('click', () => {
-      activeTab = 'providers';
+    const addCustomHeaderBtn = element('button', 'agy-pill-primary', showCustomForm ? '收起' : '+ 添加节点');
+    addCustomHeaderBtn.type = 'button';
+    addCustomHeaderBtn.id = 'agy-add-custom-header-btn';
+    addCustomHeaderBtn.setAttribute('data-testid', 'add-custom-provider-btn');
+    addCustomHeaderBtn.addEventListener('click', () => {
+      showCustomForm = !showCustomForm;
       updatePanelVisuals();
     });
-    tabs.append(modelsTabBtn, providersTabBtn);
-
-    const pathsBox = element('div', 'agy-paths');
-    pathsBox.id = 'agy-hermes-paths';
-
-    const actions = element('div', 'agy-actions');
-    actions.append(
-      button('打开 hermes_models.yaml', async () => {
-        const res = await hermesAPI.openConfigFile('yaml');
-        if (!res.success) setStatus(status, res.error || '打开失败', true);
-      }),
-      button('打开 .env 密钥文件', async () => {
-        const res = await hermesAPI.openConfigFile('env');
-        if (!res.success) setStatus(status, res.error || '打开失败', true);
-      }),
-    );
+    headerActions.append(reloadBtn, addCustomHeaderBtn);
+    header.append(titleWrap, headerActions);
 
     const content = element('div');
     content.id = 'agy-custom-models-content';
 
-    section.append(
-      header,
-      element(
-        'p',
-        'agy-subtitle',
-        '采用 Hermes 同构声明式配置，完全独立运行于本地 Antigravity 目录（支持填 Key 自动识别模型与原生多档思考切换）。',
-      ),
-      tabs,
-      status,
-      content,
-      pathsBox,
-      actions,
-    );
+    const footer = element('div', 'agy-footer');
+    const footerLeft = element('div', 'agy-footer-left');
+    const footerStatus = element('span', 'agy-footer-left');
+    footerStatus.id = 'agy-footer-status';
+    const slotBadge = element('span', 'agy-slot-wrap');
+    slotBadge.id = 'agy-slot-badge';
+    slotBadge.style.padding = '1px 7px';
+    slotBadge.style.fontSize = '10.5px';
+    footerLeft.append(footerStatus, slotBadge);
+
+    const footerLinks = element('div', 'agy-footer-links');
+    const openYamlBtn = element('button', 'agy-link-btn', '打开 YAML');
+    openYamlBtn.type = 'button';
+    openYamlBtn.addEventListener('click', async () => {
+      const res = await hermesAPI.openConfigFile('yaml');
+      if (!res.success) setStatus(status, res.error || '打开失败', true);
+    });
+    const openEnvBtn = element('button', 'agy-link-btn', '打开 .env');
+    openEnvBtn.type = 'button';
+    openEnvBtn.addEventListener('click', async () => {
+      const res = await hermesAPI.openConfigFile('env');
+      if (!res.success) setStatus(status, res.error || '打开失败', true);
+    });
+    footerLinks.append(openYamlBtn, element('span', '', '·'), openEnvBtn);
+    footer.append(footerLeft, footerLinks);
+
+    section.append(header, status, content, footer);
     mount.append(section);
     void renderHermesPanel(false);
   }

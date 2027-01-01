@@ -1,7 +1,7 @@
 <div align="center">
 
 <p>
-  <img src="assets/antigravity-icon.svg" alt="Antigravity Icon" width="88" height="88">
+  <img src="assets/antigravity-icon.svg" alt="Antigravity Icon" width="128" height="128">
 </p>
 
 <h1>Antigravity Third-Party API</h1>
@@ -32,14 +32,14 @@
 
 ## Overview
 
-**Antigravity Third-Party API** is a zero-external-dependency model integration engine for standalone **Antigravity Desktop**. Built entirely in TypeScript, it combines a Hermes-compatible configuration kernel, a local loopback multi-protocol proxy, a unified 5-level reasoning router, and an embedded two-tab settings console so you can seamlessly connect cloud and local LLMs inside Antigravity.
+**Antigravity Third-Party API** is a zero-external-dependency model integration engine for standalone **Antigravity Desktop**. Built entirely in TypeScript, it combines a Hermes-compatible configuration kernel, a local loopback multi-protocol proxy, a unified 5-level reasoning router, and an embedded custom-only single-page settings console so you can seamlessly connect cloud and local LLMs inside Antigravity.
 
 ---
 
 ## Core Features
 
 - **Independent Hermes-Compatible Config Kernel**: Stores model topology in `~/.gemini/antigravity/hermes_models.yaml` and isolates API keys in `~/.gemini/antigravity/.env` with no Python or external agent runtime required.
-- **Visual Settings Console & Live Hot-Refresh**: Embedded two-tab console inside Antigravity Settings with **31 built-in provider presets** plus custom relay support, automatic `/models` discovery (OpenAI, Anthropic, Gemini, Ollama), inline renaming, and restart-free hot-refresh.
+- **Custom-Only Single-Page Console & Live Hot-Refresh**: Sleek dark single-page console inside Antigravity Settings (zero preset provider templates, no tab bar) featuring a single-row header with enlarged icon, auto-dismissing status toast, compact footer (`YAML` / `.env` links & slot micro-bar), `删除配置文件` (4s double-click confirm removing the node and orphaned key), a single smart **Select All / Deselect All** pill (0ms optimistic UI, targeted DOM updates, atomic `batchToggleProviderModels` writes with 250ms debounce for rapid clicks), automatic background `/models` discovery on open / key save / reload (plus manual refresh), and faithful API `name` & capability adoption (`supports_vision`, `supports_thinking`, `context_length`, `max_output_tokens`) with custom node names used directly as model suffixes. Newly enabled models automatically select all 5 thinking levels and enable the `Orchestrator` role.
 - **Unified 5-Level Reasoning Router**: Preserves native `Low / Medium / High / XHigh / Max` tiers (`>` submenu) and native `Orchestrator / Executor` roles; catches HTTP `400/422`, SSE stream errors, and JSON error envelopes to downgrade conservatively and cache learned caps for 7 days.
 - **Four-Protocol Translation & Resilience**: Bidirectional translation across **OpenAI Chat, OpenAI Responses (`/v1/responses`), Anthropic, and Gemini Native (Vertex Express & AI Studio)** with `thoughtSignature` 400 recovery, deterministic tool-call IDs for prompt cache stability, Anthropic `cache_control` fallback, and Gemini 4 Long Decode continuation.
 - **Safe Incremental Patching & External Backups**: Transactionally patches `app.asar` and the language server while keeping pristine backups externally under `~/.gemini/antigravity/patch-backups`.
