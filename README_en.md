@@ -85,7 +85,11 @@ node scripts/deploy.mjs --restore
 
 ### Status Bar Plugin & One-Click Re-Inject (Optional)
 
-The repository includes a zero-dependency Antigravity / VS Code extension (`extension/`) that displays live patch and local proxy status (`Injected / Drift / Unpatched / Patching / Failed`) in the status bar, alerts you when an Antigravity update overwrites `app.asar` or `language_server.exe`, and provides one-click stateful re-injection (including external restart via `repatch.bat` on Windows when files are locked):
+The repository includes a zero-dependency standalone status bar extension (`extension/`) installed outside `app.asar` in `~/.antigravity/extensions`, so it survives Antigravity client updates. The status bar displays live patch status (`已生效` / `未生效或已被更新覆盖`). Clicking it opens a dark Webview panel showing deployment target, backup status, `language_server` marker status, and `app.asar` verification, with three actions:
+
+- **Read-only compatibility preflight**: runs `node scripts/deploy.mjs --check --patch-language-server` with live log streaming.
+- **One-click re-inject & restart**: launches `repatch.bat` (Windows) as a detached external process so closing Antigravity does not interrupt patching, preserving backup and rollback guards.
+- **Refresh status**: re-checks file digests and `state.json`.
 
 ```bash
 # Register into ~/.antigravity/extensions (links by default; pass --copy to copy)
@@ -95,7 +99,7 @@ npm run ext:install
 npm run ext:uninstall
 ```
 
-Reload or restart Antigravity to activate the status bar indicator. Click it to view binary/backup details or run actions, and search `antigravityPatch` in Settings to customize repo path, proxy URL, or check interval.
+Reload or restart Antigravity to activate the status bar item. Search `antigravityPatch` in Settings to customize repo path, `resources` path, or check interval.
 
 ---
 

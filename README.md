@@ -140,17 +140,21 @@ node scripts/deploy.mjs --restore
 
 ### 状态栏插件与一键重注（可选）
 
-仓库内置零依赖的 Antigravity / VS Code 状态栏扩展（`extension/`），支持实时显示补丁与本地代理状态（`已注入 / 需重注 / 未注入 / 注入中 / 注入失败`），在客户端更新覆盖 `app.asar` 或 `language_server.exe` 时自动弹窗提醒，并提供一键重新注入（以及 Windows 占用时调用 `repatch.bat` 外部重启重注）：
+仓库内置零依赖的独立状态栏扩展（`extension/`），安装于 `app.asar` 之外的 `~/.antigravity/extensions`，Antigravity 客户端更新后仍会保留。状态栏实时显示补丁状态（`已生效` / `未生效或已被更新覆盖`），点击打开深色状态面板，展示部署目标、备份状态、`language_server` 标记与 `app.asar` 校验信息，并提供以下操作：
+
+- **只读兼容性预检**：运行 `node scripts/deploy.mjs --check --patch-language-server` 并实时输出日志。
+- **一键重注并重启**：以独立外部进程启动 `repatch.bat`（Windows），避免关闭 Antigravity 时中断重注，保留备份与回滚保护。
+- **刷新状态**：重新校验文件指纹与 `state.json`。
 
 ```bash
-# 注册扩展到 ~/.antigravity/extensions（默认符号链接/目录联接，可加 --copy）
+# 注册扩展到 ~/.antigravity/extensions（默认目录联接/符号链接，可加 --copy）
 npm run ext:install
 
 # 卸载扩展
 npm run ext:uninstall
 ```
 
-注册后重启或重载 Antigravity 窗口，即可在右下角状态栏看到 `AG: 已注入 / 需重注 / 未注入`，点击打开状态详情与快捷操作菜单。可在设置中搜索 `antigravityPatch` 自定义仓库路径、代理地址与检查周期。
+安装后重启或重载 Antigravity 窗口即可在右下角看到状态栏入口；如需自定义仓库路径、`resources` 目录或检查间隔，可在设置中搜索 `antigravityPatch`。
 
 ---
 

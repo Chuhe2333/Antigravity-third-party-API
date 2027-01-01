@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Register or unregister the stateful Antigravity Third-Party API status &
- * one-click re-inject extension into Antigravity's extensions directory.
+ * Register or unregister the standalone Antigravity Third-Party API status &
+ * re-injection extension inside Antigravity's extensions directory.
  *
  * Usage:
  *   node scripts/install-extension.mjs [--dir PATH] [--link|--copy] [--uninstall]
@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_SRC = path.join(REPO_ROOT, 'extension');
 const EXT_PKG = JSON.parse(fs.readFileSync(path.join(EXT_SRC, 'package.json'), 'utf8'));
-const EXT_DIR_NAME = `${EXT_PKG.publisher}.${EXT_PKG.name}-${EXT_PKG.version}`;
+const EXT_PREFIX = `${EXT_PKG.publisher}.${EXT_PKG.name}-`;
+const EXT_DIR_NAME = `${EXT_PREFIX}${EXT_PKG.version}`;
 
 function parseArgs(argv) {
   const opts = { mode: 'link', uninstall: false, dir: '' };
@@ -59,19 +60,34 @@ function removeExisting(target) {
   }
 }
 
+function cleanStaleVersions(extRoot) {
+  if (!existsLstat(extRoot)) return;
+  for (const entry of fs.readdirSync(extRoot)) {
+    if (entry.startsWith(EXT_PREFIX)) {
+      removeExisting(path.join(extRoot, entry));
+    }
+  }
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const extRoot = resolveExtensionsDir(opts.dir);
   const target = path.join(extRoot, EXT_DIR_NAME);
 
   if (opts.uninstall) {
-    removeExisting(target);
-    console.log(`[OK] Uninstalled extension: ${target}`);
+    cleanStaleVersions(extRoot);
+    console.log(`[OK] Uninstalled extension matching ${EXT_PREFIX}* from ${extRoot}`);
     return;
   }
 
+  for (const required of ['package.json', 'extension.js']) {
+    if (!existsLstat(path.join(EXT_SRC, required))) {
+      throw new Error(`Missing extension file: ${path.join(EXT_SRC, required)}`);
+    }
+  }
+
   fs.mkdirSync(extRoot, { recursive: true });
-  removeExisting(target);
+  cleanStaleVersions(extRoot);
 
   if (opts.mode === 'link') {
     try {

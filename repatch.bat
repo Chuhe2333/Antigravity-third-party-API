@@ -3,9 +3,10 @@ setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
 
-REM Ensure clean system Node.js environment (never inherit Electron sidecar flags)
+REM Ensure clean system Node.js environment (never inherit Electron/Antigravity sidecar flags)
 set "ELECTRON_RUN_AS_NODE="
 set "ELECTRON_NO_ASAR="
+for /f "tokens=1 delims==" %%V in ('set ANTIGRAVITY_ 2^>nul') do set "%%V="
 
 set "PATCH_ARGS=%*"
 if "%~1"=="" set "PATCH_ARGS=--patch-language-server"
@@ -36,7 +37,7 @@ if not exist "node_modules\.bin\tsc.cmd" (
         call npm install --ignore-scripts
         if errorlevel 1 (
             echo.
-            echo [FAILED] Dependency installation failed. Please check Node.js ^(>=22.12.0^) and network connectivity.
+            echo [FAILED] Dependency installation failed. Please check Node.js ^(^>=22.12.0^) and network connectivity.
             pause
             exit /b 1
         )
@@ -156,24 +157,10 @@ exit /b 0
 
 :EnsureNode
 where node >nul 2>&1 && where npm >nul 2>&1 && (
-    node -e "const fs=require('fs');let m='20.0.0';try{const e=JSON.parse(fs.readFileSync('package.json','utf8')).engines?.node||'';const x=e.match(/(\d+)(?:\.(\d+))?(?:\.(\d+))?/);if(x)m=[x[1],x[2]||0,x[3]||0].join('.');}catch{}const c=process.versions.node.split('.').map(Number);const r=m.split('.').map(Number);const ok=c[0]>r[0]||(c[0]===r[0]&&(c[1]>r[1]||(c[1]===r[1]&&c[2]>=r[2])));process.exit(ok?0:1);" >nul 2>&1
+    node -e "const fs=require('fs');let m='22.12.0';try{const e=JSON.parse(fs.readFileSync('package.json','utf8')).engines?.node||'';const x=e.match(/(\d+)(?:\.(\d+))?(?:\.(\d+))?/);if(x)m=[x[1],x[2]||0,x[3]||0].join('.');}catch{}const c=process.versions.node.split('.').map(Number);const r=m.split('.').map(Number);const ok=c[0]>r[0]||(c[0]===r[0]&&(c[1]>r[1]||(c[1]===r[1]&&c[2]>=r[2])));process.exit(ok?0:1);" >nul 2>&1
     if not errorlevel 1 exit /b 0
 )
 
-echo [INFO] Node.js / npm missing or below required version. Invoking auto-installer...
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy.ps1" -EnsureNodeOnly
-if errorlevel 1 (
-    echo.
-    echo [FAILED] Automatic Node.js installation failed. Please install Node.js LTS from https://nodejs.org/.
-    exit /b 1
-)
-
-REM Refresh PATH in current cmd.exe session from Machine and User environment variables
-set "SYS_PATH="
-set "USR_PATH="
-for /f "usebackq tokens=2*" %%A in (`reg query "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" /v Path 2^>nul`) do set "SYS_PATH=%%B"
-for /f "usebackq tokens=2*" %%A in (`reg query "HKCU\Environment" /v Path 2^>nul`) do set "USR_PATH=%%B"
-set "PATH=%SYS_PATH%;%USR_PATH%;%PATH%"
-if exist "C:\Program Files\nodejs\node.exe" set "PATH=C:\Program Files\nodejs;%PATH%"
-echo.
-exit /b 0
+echo [FAILED] Node.js ^(^>=22.12.0^) / npm missing or outdated.
+echo          Please install Node.js LTS from https://nodejs.org/ and retry.
+exit /b 1

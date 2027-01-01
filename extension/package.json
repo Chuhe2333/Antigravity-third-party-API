@@ -1,7 +1,7 @@
 {
   "name": "antigravity-patch-status",
-  "displayName": "Antigravity Third-Party API 状态与重注",
-  "description": "Stateful status monitor and one-click re-inject plugin for Antigravity Third-Party API (patch state, language_server marker, local proxy health, backup status, and drift alerts).",
+  "displayName": "Antigravity Third-Party API 注入状态",
+  "description": "Minimal standalone status bar and dark Webview panel for monitoring Antigravity Third-Party API patch status, running read-only compatibility preflight, and launching detached re-injection.",
   "version": "1.0.0",
   "publisher": "chuhe2333",
   "license": "Apache-2.0",
@@ -22,40 +22,20 @@
   "contributes": {
     "commands": [
       {
-        "command": "antigravityPatch.showMenu",
-        "title": "Antigravity API: 打开状态与操作菜单"
+        "command": "antigravityPatch.openPanel",
+        "title": "Antigravity API: 打开状态面板"
       },
       {
-        "command": "antigravityPatch.checkStatus",
-        "title": "Antigravity API: 刷新注入与代理状态"
-      },
-      {
-        "command": "antigravityPatch.reinject",
-        "title": "Antigravity API: 一键重新注入补丁"
-      },
-      {
-        "command": "antigravityPatch.reinjectExternal",
-        "title": "Antigravity API: 外部重启并重新注入 (Windows repatch.bat)"
+        "command": "antigravityPatch.refresh",
+        "title": "Antigravity API: 刷新补丁状态"
       },
       {
         "command": "antigravityPatch.runCheck",
-        "title": "Antigravity API: 只读兼容性预检 (--check)"
+        "title": "Antigravity API: 只读兼容性预检"
       },
       {
-        "command": "antigravityPatch.runDoctor",
-        "title": "Antigravity API: 运行健康诊断 (doctor)"
-      },
-      {
-        "command": "antigravityPatch.restore",
-        "title": "Antigravity API: 还原官方原厂文件 (--restore)"
-      },
-      {
-        "command": "antigravityPatch.openOutput",
-        "title": "Antigravity API: 查看补丁日志"
-      },
-      {
-        "command": "antigravityPatch.openConfig",
-        "title": "Antigravity API: 打开模型配置 (hermes_models.yaml)"
+        "command": "antigravityPatch.repatchAndRestart",
+        "title": "Antigravity API: 一键重注并重启"
       }
     ],
     "configuration": {
@@ -64,33 +44,23 @@
         "antigravityPatch.repoPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the Antigravity-third-party-API repository directory. Leave empty to auto-detect from the extension symlink, workspace folders, or ~/.antigravity-third-party-api."
+          "description": "Antigravity-third-party-API repository directory. Leave empty to auto-detect."
         },
         "antigravityPatch.resourcesPath": {
           "type": "string",
           "default": "",
-          "description": "Optional override for the Antigravity Desktop resources directory (containing app.asar)."
-        },
-        "antigravityPatch.proxyUrl": {
-          "type": "string",
-          "default": "http://127.0.0.1:45099",
-          "description": "Local loopback proxy base URL used for /health checks."
-        },
-        "antigravityPatch.autoCheckOnStartup": {
-          "type": "boolean",
-          "default": true,
-          "description": "Automatically check patch and proxy status when Antigravity starts."
+          "description": "Optional override for Antigravity Desktop resources directory containing app.asar."
         },
         "antigravityPatch.checkIntervalMinutes": {
           "type": "number",
           "default": 5,
           "minimum": 0,
-          "description": "Interval in minutes for background status checks (0 disables periodic checks)."
+          "description": "Background status check interval in minutes (0 disables periodic checks)."
         },
         "antigravityPatch.notifyOnDrift": {
           "type": "boolean",
           "default": true,
-          "description": "Show a notification with a one-click re-inject button when Antigravity updates overwrite the patch."
+          "description": "Notify when an Antigravity update overwrites the patch."
         }
       }
     }

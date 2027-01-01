@@ -4,90 +4,136 @@ const vscode = require('vscode');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const http = require('node:http');
-const https = require('node:https');
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
+let rawFs = fs;
+try {
+  // Inside Electron Extension Host, original-fs bypasses ASAR virtual directories.
+  rawFs = require('original-fs');
+} catch {
+  rawFs = fs;
+}
+
+const STATE_DIR = '.antigravity-model-patch';
+const DEFAULT_REPO_DIR = path.join(os.homedir(), '.antigravity-third-party-api');
 const ORIGINAL_LS_URL = Buffer.from('https://daily-cloudcode-pa.googleapis.com');
 const PATCHED_LS_URL = Buffer.from('http://localhost:45099/v1internal/xxxxxxx');
-const STATE_DIR = '.antigravity-model-patch';
-const GLOBAL_STATE_KEY = 'antigravityPatch.state.v1';
-const LOCAL_STATE_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'extension_patch_state.json');
-const DEFAULT_MODELS_FILE = path.join(os.homedir(), '.gemini', 'antigravity', 'hermes_models.yaml');
-const DEFAULT_REPO_DIR = path.join(os.homedir(), '.antigravity-third-party-api');
 
-/**
- * In-memory cache keyed by file path to avoid re-hashing large binaries when
- * mtimeMs and size are unchanged.
- * @type {Map<string, { mtimeMs: number, size: number, sha256: string, mode?: 'fixed' | 'dynamic' | 'unknown' }>}
- */
-const fileDigestCache = new Map();
+/** @type {Map<string, { mtimeMs: number, size: number, sha256: string, mode?: 'fixed' | 'dynamic' | 'unknown' }>} */
+const digestCache = new Map();
 
 /** @type {vscode.StatusBarItem | undefined} */
 let statusBarItem;
 /** @type {vscode.OutputChannel | undefined} */
 let outputChannel;
+/** @type {vscode.WebviewPanel | undefined} */
+let panel;
 /** @type {NodeJS.Timeout | undefined} */
 let pollTimer;
 /** @type {boolean} */
-let isRunningAction = false;
+let isChecking = false;
 /** @type {string | null} */
-let lastNotifiedDriftKey = null;
+let lastNotifiedKey = null;
 /** @type {object | null} */
 let latestSnapshot = null;
+/** @type {string[]} */
+let logLines = [];
 
 function getConfig() {
   return vscode.workspace.getConfiguration('antigravityPatch');
 }
 
-function log(message) {
-  if (!outputChannel) return;
-  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  outputChannel.appendLine(`[${ts}] ${message}`);
+function appendLog(line) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  const entry = `[${ts}] ${line}`;
+  logLines.push(entry);
+  if (logLines.length > 300) logLines = logLines.slice(-300);
+  if (outputChannel) outputChannel.appendLine(entry);
+}
+
+/**
+ * Run a filesystem callback with Electron ASAR interception disabled so app.asar
+ * is always treated as a regular file.
+ */
+function withNoAsar(fn) {
+  const prev = process.noAsar;
+  process.noAsar = true;
+  try {
+    return fn();
+  } finally {
+    process.noAsar = prev;
+  }
 }
 
 function safeExists(target) {
-  try {
-    fs.lstatSync(target);
-    return true;
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return false;
-    return false;
-  }
+  return withNoAsar(() => {
+    try {
+      rawFs.lstatSync(target);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 function readJsonSafe(filePath) {
-  try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
+  return withNoAsar(() => {
+    try {
+      return JSON.parse(rawFs.readFileSync(filePath, 'utf8'));
+    } catch {
+      return null;
+    }
+  });
 }
 
-function writeLocalState(state) {
-  try {
-    fs.mkdirSync(path.dirname(LOCAL_STATE_FILE), { recursive: true });
-    fs.writeFileSync(LOCAL_STATE_FILE, JSON.stringify(state, null, 2) + '\n', 'utf8');
-  } catch (err) {
-    log(`Warning: could not persist local state file: ${err.message}`);
+/**
+ * Build a sanitized environment for external Node/repatch child processes,
+ * stripping Electron ASAR flags and Antigravity sidecar variables.
+ */
+function buildCleanEnv() {
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.ELECTRON_NO_ASAR;
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase().startsWith('ANTIGRAVITY_')) {
+      delete env[key];
+    }
   }
+  return env;
 }
 
-function readPersistedState(context) {
-  const fromGlobal = context.globalState.get(GLOBAL_STATE_KEY);
-  const fromFile = readJsonSafe(LOCAL_STATE_FILE);
-  if (fromGlobal && fromFile) {
-    const tGlobal = Date.parse(fromGlobal.lastCheckedAt || fromGlobal.lastInjectedAt || 0) || 0;
-    const tFile = Date.parse(fromFile.lastCheckedAt || fromFile.lastInjectedAt || 0) || 0;
-    return tFile > tGlobal ? fromFile : fromGlobal;
-  }
-  return fromGlobal || fromFile || {};
-}
+/**
+ * Locate a real system Node.js binary outside Electron/Antigravity bundles.
+ */
+function resolveNodeBinary() {
+  const isWin = process.platform === 'win32';
+  const exeName = isWin ? 'node.exe' : 'node';
+  const candidates = [];
 
-async function savePersistedState(context, state) {
-  await context.globalState.update(GLOBAL_STATE_KEY, state);
-  writeLocalState(state);
+  if (isWin) {
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    candidates.push(path.join(pf, 'nodejs', exeName));
+    candidates.push(path.join(pf86, 'nodejs', exeName));
+    if (process.env.NVM_SYMLINK) candidates.push(path.join(process.env.NVM_SYMLINK, exeName));
+  } else {
+    candidates.push('/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node');
+  }
+
+  const pathEnv = process.env.PATH || process.env.Path || '';
+  for (const dir of pathEnv.split(path.delimiter)) {
+    const trimmed = dir.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    if (lower.includes('antigravity') || lower.includes('electron')) continue;
+    candidates.push(path.join(trimmed, exeName));
+  }
+
+  for (const candidate of candidates) {
+    if (safeExists(candidate)) return candidate;
+  }
+  return exeName;
 }
 
 function resolveRepoPath() {
@@ -96,27 +142,21 @@ function resolveRepoPath() {
 
   if (configured) candidates.push(path.resolve(configured));
 
-  // If installed via install-extension.mjs --copy, it records repo-path.json
-  const metaPath = path.join(__dirname, 'repo-path.json');
-  const meta = readJsonSafe(metaPath);
+  const meta = readJsonSafe(path.join(__dirname, 'repo-path.json'));
   if (meta && typeof meta.repoPath === 'string' && meta.repoPath.trim()) {
     candidates.push(path.resolve(meta.repoPath));
   }
 
-  // If symlinked/linked directly from <repo>/extension
   try {
-    const realExtDir = fs.realpathSync(__dirname);
-    candidates.push(path.resolve(realExtDir, '..'));
+    candidates.push(path.resolve(rawFs.realpathSync(__dirname), '..'));
   } catch {
     candidates.push(path.resolve(__dirname, '..'));
   }
 
-  // Workspace folders
   for (const folder of vscode.workspace.workspaceFolders || []) {
     candidates.push(folder.uri.fsPath);
   }
 
-  // Standard one-click installer location
   candidates.push(DEFAULT_REPO_DIR);
 
   const seen = new Set();
@@ -159,30 +199,31 @@ function resolveResourcesPath() {
             '/usr/local/lib/antigravity/resources',
           ];
 
-  for (const candidate of candidates) {
-    if (safeExists(path.join(candidate, 'app.asar'))) {
-      try {
-        return fs.realpathSync(candidate);
-      } catch {
-        return candidate;
+  return withNoAsar(() => {
+    for (const candidate of candidates) {
+      if (safeExists(path.join(candidate, 'app.asar'))) {
+        try {
+          return rawFs.realpathSync(candidate);
+        } catch {
+          return candidate;
+        }
       }
     }
-  }
-  return null;
+    return null;
+  });
 }
 
 function resolveBackupRoot() {
-  if (process.env.ANTIGRAVITY_PATCH_BACKUP_DIR) {
-    return path.resolve(process.env.ANTIGRAVITY_PATCH_BACKUP_DIR);
-  }
-  const homeDir = (process.platform === 'win32' ? process.env.USERPROFILE || process.env.HOME : process.env.HOME) || os.homedir();
+  const homeDir =
+    (process.platform === 'win32' ? process.env.USERPROFILE || process.env.HOME : process.env.HOME) ||
+    os.homedir();
   return path.join(path.resolve(homeDir), '.gemini', 'antigravity', 'patch-backups');
 }
 
 function computeInstallKey(resourcesPath) {
   let canonical = resourcesPath;
   try {
-    canonical = fs.realpathSync(resourcesPath);
+    canonical = rawFs.realpathSync(resourcesPath);
   } catch {
     // Keep original path
   }
@@ -196,224 +237,126 @@ function backupFolderName(version, original) {
   return `v-${slug}-${digest}`;
 }
 
-/**
- * Compute SHA-256 of a file (and optional language_server marker scan) with
- * (mtimeMs, size) caching so repeated checks stay fast.
- */
-function inspectFile(filePath, scanLanguageServerMarkers = false) {
-  if (!safeExists(filePath)) return null;
-  let stat;
-  try {
-    stat = fs.statSync(filePath);
-  } catch {
-    return null;
-  }
-  if (!stat.isFile()) return null;
-
-  const cached = fileDigestCache.get(filePath);
-  if (
-    cached &&
-    cached.mtimeMs === stat.mtimeMs &&
-    cached.size === stat.size &&
-    (!scanLanguageServerMarkers || typeof cached.mode === 'string')
-  ) {
-    return {
-      path: filePath,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      sha256: cached.sha256,
-      mode: cached.mode,
-    };
-  }
-
-  const hash = createHash('sha256');
-  const fd = fs.openSync(filePath, 'r');
-  const chunkSize = 1024 * 1024;
-  const buffer = Buffer.alloc(chunkSize);
-  let originalFound = false;
-  let patchedFound = false;
-  let tail = Buffer.alloc(0);
-  const overlap = Math.max(ORIGINAL_LS_URL.length, PATCHED_LS_URL.length) - 1;
-
-  try {
-    let bytesRead;
-    while ((bytesRead = fs.readSync(fd, buffer, 0, chunkSize, null)) > 0) {
-      const slice = buffer.subarray(0, bytesRead);
-      hash.update(slice);
-      if (scanLanguageServerMarkers && (!originalFound || !patchedFound)) {
-        const windowBuf = tail.length ? Buffer.concat([tail, slice]) : slice;
-        if (!originalFound && windowBuf.includes(ORIGINAL_LS_URL)) originalFound = true;
-        if (!patchedFound && windowBuf.includes(PATCHED_LS_URL)) patchedFound = true;
-        tail = windowBuf.subarray(Math.max(0, windowBuf.length - overlap));
-      }
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-
-  const sha256 = hash.digest('hex');
-  const mode = scanLanguageServerMarkers
-    ? patchedFound
-      ? 'fixed'
-      : originalFound
-        ? 'dynamic'
-        : 'unknown'
-    : undefined;
-
-  fileDigestCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, sha256, mode });
-  return {
-    path: filePath,
-    size: stat.size,
-    mtimeMs: stat.mtimeMs,
-    sha256,
-    mode,
-  };
-}
-
-function checkProxyHealth(proxyUrl, timeoutMs = 2000) {
-  return new Promise((resolve) => {
-    let parsed;
+function inspectFile(filePath, scanMarkers) {
+  return withNoAsar(() => {
+    if (!safeExists(filePath)) return null;
+    let stat;
     try {
-      parsed = new URL(proxyUrl || 'http://127.0.0.1:45099');
-      if (!['http:', 'https:'].includes(parsed.protocol)) {
-        resolve({ online: false, error: 'Unsupported protocol' });
-        return;
-      }
-      parsed.pathname = '/health';
-      parsed.search = '';
-      parsed.hash = '';
-    } catch (err) {
-      resolve({ online: false, error: err.message });
-      return;
+      stat = rawFs.statSync(filePath);
+    } catch {
+      return null;
+    }
+    if (!stat.isFile()) return null;
+
+    const cached = digestCache.get(filePath);
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size &&
+      (!scanMarkers || typeof cached.mode === 'string')
+    ) {
+      return { path: filePath, size: stat.size, mtimeMs: stat.mtimeMs, sha256: cached.sha256, mode: cached.mode };
     }
 
-    const client = parsed.protocol === 'https:' ? https : http;
-    const req = client.get(parsed, { timeout: timeoutMs }, (res) => {
-      let body = '';
-      res.on('data', (chunk) => {
-        if (body.length < 4096) body += chunk.toString('utf8');
-      });
-      res.on('end', () => {
-        const ok = res.statusCode >= 200 && res.statusCode < 300;
-        resolve({ online: ok, statusCode: res.statusCode, url: parsed.toString() });
-      });
-    });
-    req.on('timeout', () => {
-      req.destroy();
-      resolve({ online: false, error: 'Timeout', url: parsed.toString() });
-    });
-    req.on('error', (err) => {
-      resolve({ online: false, error: err.code || err.message, url: parsed.toString() });
-    });
+    const hash = createHash('sha256');
+    const fd = rawFs.openSync(filePath, 'r');
+    const chunkSize = 1024 * 1024;
+    const buffer = Buffer.alloc(chunkSize);
+    let originalFound = false;
+    let patchedFound = false;
+    let tail = Buffer.alloc(0);
+    const overlap = Math.max(ORIGINAL_LS_URL.length, PATCHED_LS_URL.length) - 1;
+
+    try {
+      let bytesRead;
+      while ((bytesRead = rawFs.readSync(fd, buffer, 0, chunkSize, null)) > 0) {
+        const slice = buffer.subarray(0, bytesRead);
+        hash.update(slice);
+        if (scanMarkers && (!originalFound || !patchedFound)) {
+          const windowBuf = tail.length ? Buffer.concat([tail, slice]) : slice;
+          if (!originalFound && windowBuf.includes(ORIGINAL_LS_URL)) originalFound = true;
+          if (!patchedFound && windowBuf.includes(PATCHED_LS_URL)) patchedFound = true;
+          tail = windowBuf.subarray(Math.max(0, windowBuf.length - overlap));
+        }
+      }
+    } finally {
+      rawFs.closeSync(fd);
+    }
+
+    const sha256 = hash.digest('hex');
+    const mode = scanMarkers
+      ? patchedFound
+        ? 'fixed'
+        : originalFound
+          ? 'dynamic'
+          : 'unknown'
+      : undefined;
+
+    digestCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, sha256, mode });
+    return { path: filePath, size: stat.size, mtimeMs: stat.mtimeMs, sha256, mode };
   });
 }
 
-function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes < 0) return 'unknown';
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
-}
-
-function formatTime(iso) {
-  if (!iso) return '从未';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleString();
-}
-
-function modeLabel(mode) {
-  if (mode === 'fixed') return '已修补 (localhost:45099)';
-  if (mode === 'dynamic') return '原厂未修补 (Cloud Code)';
-  if (mode === 'unknown') return '未知/非标准布局';
-  return '不存在';
-}
-
-function statusMeta(status) {
-  switch (status) {
-    case 'injected':
-      return { icon: '$(check)', text: 'AG: 已注入', label: '已注入', bg: undefined };
-    case 'drift':
-      return {
-        icon: '$(warning)',
-        text: 'AG: 需重注',
-        label: '版本已变更需重注',
-        bg: new vscode.ThemeColor('statusBarItem.warningBackground'),
-      };
-    case 'patching':
-      return { icon: '$(sync~spin)', text: 'AG: 注入中...', label: '注入中', bg: undefined };
-    case 'failed':
-      return {
-        icon: '$(error)',
-        text: 'AG: 注入失败',
-        label: '失败',
-        bg: new vscode.ThemeColor('statusBarItem.errorBackground'),
-      };
-    case 'unpatched':
-    default:
-      return { icon: '$(circle-slash)', text: 'AG: 未注入', label: '未注入', bg: undefined };
+function findLanguageServerBinary(resourcesPath) {
+  const candidates =
+    process.platform === 'win32'
+      ? [path.join(resourcesPath, 'bin', 'language_server.exe')]
+      : [
+          path.join(resourcesPath, 'bin', 'language_server'),
+          path.join(resourcesPath, 'language_server'),
+        ];
+  for (const c of candidates) {
+    if (safeExists(c)) return c;
   }
+  return candidates[0];
 }
 
-async function inspectCurrentState(context) {
-  const prev = readPersistedState(context);
+function inspectStatus() {
   const repoPath = resolveRepoPath();
   const resourcesPath = resolveResourcesPath();
-  const proxyUrl = String(getConfig().get('proxyUrl') || 'http://127.0.0.1:45099').trim();
-
-  const proxy = await checkProxyHealth(proxyUrl, 2000);
   const nowIso = new Date().toISOString();
 
   const snapshot = {
-    status: 'unpatched',
+    status: 'inactive',
+    statusLabel: '未生效或已被更新覆盖',
+    reason: '',
     repoPath,
     resourcesPath,
     version: null,
     archive: null,
     binary: null,
-    patchState: null,
     backupExists: false,
     backupDir: null,
     deployLockExists: false,
-    proxy,
-    lastCheckedAt: nowIso,
-    lastInjectedAt: prev.lastInjectedAt || null,
-    lastError: prev.lastError || null,
-    lastKnownInjectedArchiveSha: prev.lastKnownInjectedArchiveSha || null,
-    lastKnownInjectedBinarySha: prev.lastKnownInjectedBinarySha || null,
-    driftReason: null,
+    checkedAt: nowIso,
   };
 
   if (!resourcesPath) {
-    snapshot.status = prev.lastError ? 'failed' : 'unpatched';
-    snapshot.driftReason = '未找到 Antigravity Desktop resources 目录';
+    snapshot.reason = '未找到 Antigravity Desktop resources 目录';
     return snapshot;
   }
 
   const archivePath = path.join(resourcesPath, 'app.asar');
-  const binaryPath = path.join(resourcesPath, 'bin', 'language_server.exe');
+  const binaryPath = findLanguageServerBinary(resourcesPath);
   const statePath = path.join(resourcesPath, STATE_DIR, 'state.json');
   const lockPath = path.join(resourcesPath, STATE_DIR, 'deploy.lock');
 
   snapshot.deployLockExists = safeExists(lockPath);
   snapshot.archive = inspectFile(archivePath, false);
   snapshot.binary = inspectFile(binaryPath, true);
-  snapshot.patchState = readJsonSafe(statePath);
+  const patchState = readJsonSafe(statePath);
 
-  if (snapshot.patchState && snapshot.patchState.schema === 1) {
-    snapshot.version = snapshot.patchState.version || null;
+  if (patchState && patchState.schema === 1) {
+    snapshot.version = patchState.version || null;
     const backupRoot = resolveBackupRoot();
     const key = computeInstallKey(resourcesPath);
-    const externalBackup = path.join(
-      backupRoot,
-      key,
-      backupFolderName(snapshot.patchState.version, snapshot.patchState.original),
-    );
-    const legacyBackup = path.join(resourcesPath, STATE_DIR, 'backups', String(snapshot.patchState.backupId || ''));
+    const externalBackup = path.join(backupRoot, key, backupFolderName(patchState.version, patchState.original));
+    const legacyBackup = path.join(resourcesPath, STATE_DIR, 'backups', String(patchState.backupId || ''));
+
     if (safeExists(path.join(externalBackup, 'app.asar'))) {
       snapshot.backupExists = true;
       snapshot.backupDir = externalBackup;
-    } else if (snapshot.patchState.backupId && safeExists(path.join(legacyBackup, 'app.asar'))) {
+    } else if (patchState.backupId && safeExists(path.join(legacyBackup, 'app.asar'))) {
       snapshot.backupExists = true;
       snapshot.backupDir = legacyBackup;
     } else {
@@ -421,310 +364,176 @@ async function inspectCurrentState(context) {
       snapshot.backupDir = externalBackup;
     }
 
-    const expectedArchive = snapshot.patchState.patched && snapshot.patchState.patched.archive;
-    const expectedBinary = snapshot.patchState.patched && snapshot.patchState.patched.binary;
+    const expectedArchive = patchState.patched && patchState.patched.archive;
+    const expectedBinary = patchState.patched && patchState.patched.binary;
     const currentArchive = snapshot.archive ? snapshot.archive.sha256 : null;
     const currentBinary = snapshot.binary ? snapshot.binary.sha256 : null;
 
-    const archiveMatches = Boolean(expectedArchive && currentArchive && expectedArchive === currentArchive);
-    const binaryMatches =
+    const archiveOk = Boolean(expectedArchive && currentArchive && expectedArchive === currentArchive);
+    const binaryOk =
       expectedBinary === null
         ? currentBinary === null
         : Boolean(expectedBinary && currentBinary && expectedBinary === currentBinary);
-    const binaryPatched = !snapshot.binary || snapshot.binary.mode === 'fixed';
+    const markerOk = !snapshot.binary || snapshot.binary.mode === 'fixed';
 
-    if (archiveMatches && binaryMatches && binaryPatched) {
-      snapshot.status = 'injected';
-      snapshot.lastKnownInjectedArchiveSha = currentArchive;
-      snapshot.lastKnownInjectedBinarySha = currentBinary;
-      snapshot.lastError = null;
+    if (archiveOk && binaryOk && markerOk) {
+      snapshot.status = 'active';
+      snapshot.statusLabel = '已生效';
+      snapshot.reason = '';
     } else {
-      snapshot.status = 'drift';
       const reasons = [];
-      if (!archiveMatches) reasons.push('app.asar 哈希与补丁记录不一致（客户端可能已更新）');
-      if (!binaryMatches) reasons.push('language_server.exe 哈希与补丁记录不一致');
+      if (!archiveOk) reasons.push('app.asar 哈希与补丁记录不一致（可能已被客户端更新覆盖）');
+      if (!binaryOk) reasons.push('language_server 哈希与补丁记录不一致');
       if (snapshot.binary && snapshot.binary.mode === 'dynamic') {
-        reasons.push('language_server.exe 已恢复为官方远端端点');
+        reasons.push('language_server 已恢复为官方远端端点');
       }
-      snapshot.driftReason = reasons.join('；') || '检测到文件指纹变更';
+      snapshot.reason = reasons.join('；') || '补丁状态校验未通过';
     }
+  } else if (snapshot.binary && snapshot.binary.mode === 'fixed') {
+    snapshot.reason = '检测到 language_server 已修补，但缺少 state.json 记录';
   } else {
-    // No state.json inside resources: check whether we previously saw an injected build
-    const hadPreviousInjected = Boolean(prev.lastKnownInjectedArchiveSha || prev.lastInjectedAt);
-    const currentArchive = snapshot.archive ? snapshot.archive.sha256 : null;
-    if (hadPreviousInjected && currentArchive && currentArchive !== prev.lastKnownInjectedArchiveSha) {
-      snapshot.status = 'drift';
-      snapshot.driftReason = '检测到 app.asar 与上次注入记录不同，且补丁状态文件已丢失（客户端可能已重装或覆盖更新）';
-    } else if (snapshot.binary && snapshot.binary.mode === 'fixed') {
-      snapshot.status = 'drift';
-      snapshot.driftReason = 'language_server.exe 包含本地代理标记，但缺少补丁状态记录 state.json';
-    } else if (prev.lastStatus === 'failed' && prev.lastError) {
-      snapshot.status = 'failed';
-    } else {
-      snapshot.status = 'unpatched';
-    }
+    snapshot.reason = '未检测到有效补丁状态记录 (state.json)';
   }
 
   return snapshot;
 }
 
-function buildTooltip(snapshot) {
-  const meta = statusMeta(snapshot.status);
-  const lines = [
-    `Antigravity Third-Party API 状态: ${meta.label}`,
-    `本地代理 (${snapshot.proxy?.url || '127.0.0.1:45099/health'}): ${snapshot.proxy?.online ? '在线 ●' : '未连接 ○'}`,
-  ];
-  if (snapshot.version) lines.push(`Antigravity 版本: ${snapshot.version}`);
-  if (snapshot.resourcesPath) lines.push(`resources: ${snapshot.resourcesPath}`);
-  if (snapshot.binary) {
-    lines.push(`language_server: ${modeLabel(snapshot.binary.mode)} (${formatBytes(snapshot.binary.size)})`);
-  }
-  if (snapshot.patchState) {
-    lines.push(`原厂备份: ${snapshot.backupExists ? '已验证存在' : '缺失'}`);
-  }
-  if (snapshot.lastInjectedAt) lines.push(`上次注入: ${formatTime(snapshot.lastInjectedAt)}`);
-  if (snapshot.driftReason) lines.push(`原因: ${snapshot.driftReason}`);
-  if (snapshot.lastError) lines.push(`上次错误: ${snapshot.lastError}`);
-  lines.push('点击打开状态与操作菜单');
-  return lines.join('\n');
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '-';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+function markerLabel(binary) {
+  if (!binary) return '未找到';
+  if (binary.mode === 'fixed') return '已修补 (localhost:45099)';
+  if (binary.mode === 'dynamic') return '原厂未修补 (Cloud Code)';
+  return '未知 / 非标准布局';
 }
 
 function renderStatusBar(snapshot) {
   if (!statusBarItem) return;
-  const meta = statusMeta(snapshot.status);
-  const proxySuffix = snapshot.proxy?.online ? ' · 代理在线' : '';
-  statusBarItem.text = `${meta.icon} ${meta.text}${proxySuffix}`;
-  statusBarItem.backgroundColor = meta.bg;
-  statusBarItem.tooltip = buildTooltip(snapshot);
+  if (isChecking) {
+    statusBarItem.text = '$(sync~spin) AG: 检查中...';
+    statusBarItem.backgroundColor = undefined;
+    statusBarItem.tooltip = '正在执行检查...';
+    statusBarItem.show();
+    return;
+  }
+
+  if (snapshot && snapshot.status === 'active') {
+    statusBarItem.text = '$(check) AG: 已生效';
+    statusBarItem.backgroundColor = undefined;
+    statusBarItem.tooltip = 'Antigravity Third-Party API 补丁已生效\n点击打开状态面板';
+  } else {
+    statusBarItem.text = '$(warning) AG: 未生效或已被更新覆盖';
+    statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+    const detail = snapshot && snapshot.reason ? `\n原因：${snapshot.reason}` : '';
+    statusBarItem.tooltip = `Antigravity Third-Party API 补丁未生效或已被更新覆盖${detail}\n点击打开状态面板`;
+  }
   statusBarItem.show();
 }
 
-async function refreshStatus(context, options = {}) {
-  if (isRunningAction && !options.force) return latestSnapshot;
-  const snapshot = await inspectCurrentState(context);
-  latestSnapshot = snapshot;
-
-  const prev = readPersistedState(context);
-  await savePersistedState(context, {
-    ...prev,
-    lastStatus: snapshot.status,
-    lastCheckedAt: snapshot.lastCheckedAt,
-    lastInjectedAt: snapshot.lastInjectedAt,
-    lastError: snapshot.status === 'injected' ? null : snapshot.lastError,
-    lastKnownInjectedArchiveSha: snapshot.lastKnownInjectedArchiveSha,
-    lastKnownInjectedBinarySha: snapshot.lastKnownInjectedBinarySha,
-    resourcesPath: snapshot.resourcesPath,
-    version: snapshot.version,
-    binaryPath: snapshot.binary ? snapshot.binary.path : null,
-    binaryMode: snapshot.binary ? snapshot.binary.mode : null,
-    binarySize: snapshot.binary ? snapshot.binary.size : null,
-    binaryMtimeMs: snapshot.binary ? snapshot.binary.mtimeMs : null,
-    binarySha256Prefix: snapshot.binary ? snapshot.binary.sha256.slice(0, 16) : null,
-    archiveSha256Prefix: snapshot.archive ? snapshot.archive.sha256.slice(0, 16) : null,
-    backupExists: snapshot.backupExists,
-    backupDir: snapshot.backupDir,
-    proxyOnline: Boolean(snapshot.proxy && snapshot.proxy.online),
+function postPanelState() {
+  if (!panel) return;
+  panel.webview.postMessage({
+    type: 'state',
+    snapshot: latestSnapshot,
+    busy: isChecking,
+    logs: logLines.slice(-120),
   });
+}
 
+function refreshStatus(options = {}) {
+  if (options.clearCache) digestCache.clear();
+  const snapshot = inspectStatus();
+  latestSnapshot = snapshot;
   renderStatusBar(snapshot);
+  postPanelState();
 
   const notifyOnDrift = Boolean(getConfig().get('notifyOnDrift'));
-  if (options.allowNotify && notifyOnDrift && snapshot.status === 'drift') {
-    const driftKey = `${snapshot.archive?.sha256 || 'none'}:${snapshot.binary?.sha256 || 'none'}`;
-    if (driftKey !== lastNotifiedDriftKey) {
-      lastNotifiedDriftKey = driftKey;
-      const choice = await vscode.window.showWarningMessage(
-        `检测到 Antigravity 已更新或补丁失效：${snapshot.driftReason || '需要重新注入'}`,
-        '重新注入',
-        '外部重启重注',
-        '查看详情',
-        '暂不提醒',
-      );
-      if (choice === '重新注入') {
-        await runDeployCommand(context, ['--patch-language-server'], 'reinject');
-      } else if (choice === '外部重启重注') {
-        await runExternalRepatch(context);
-      } else if (choice === '查看详情') {
-        await showMenu(context);
-      }
+  if (options.allowNotify && notifyOnDrift && snapshot.status !== 'active') {
+    const key = `${snapshot.archive?.sha256 || 'none'}:${snapshot.binary?.sha256 || 'none'}`;
+    if (key !== lastNotifiedKey) {
+      lastNotifiedKey = key;
+      vscode.window
+        .showWarningMessage(
+          `Antigravity Third-Party API 未生效或已被更新覆盖：${snapshot.reason || '请重新注入'}`,
+          '打开状态面板',
+          '一键重注并重启',
+        )
+        .then((choice) => {
+          if (choice === '打开状态面板') openPanel();
+          else if (choice === '一键重注并重启') repatchAndRestart();
+        });
     }
   }
 
   return snapshot;
 }
 
-function resolveNodeExecutable() {
-  return process.platform === 'win32' ? 'node.exe' : 'node';
-}
+function runPreflightCheck() {
+  if (isChecking) return;
+  const repoPath = resolveRepoPath();
+  if (!repoPath) {
+    appendLog('[ERROR] 未找到 Antigravity-third-party-API 仓库目录。');
+    vscode.window.showErrorMessage('未找到仓库目录，请在设置中配置 antigravityPatch.repoPath。');
+    postPanelState();
+    return;
+  }
 
-function runDeployCommand(context, args, actionKind) {
-  return new Promise(async (resolve) => {
-    if (isRunningAction) {
-      vscode.window.showInformationMessage('另一个补丁任务正在执行中，请稍候。');
-      resolve(false);
-      return;
+  const deployScript = path.join(repoPath, 'scripts', 'deploy.mjs');
+  const args = [deployScript, '--check', '--patch-language-server'];
+  const configuredResources = String(getConfig().get('resourcesPath') || '').trim();
+  if (configuredResources) args.push('--resources', configuredResources);
+
+  const nodeBin = resolveNodeBinary();
+  isChecking = true;
+  logLines = [];
+  appendLog(`执行只读兼容性预检: ${path.basename(nodeBin)} scripts/deploy.mjs --check --patch-language-server`);
+  renderStatusBar(latestSnapshot);
+  postPanelState();
+
+  let child;
+  try {
+    child = spawn(nodeBin, args, {
+      cwd: repoPath,
+      windowsHide: true,
+      env: buildCleanEnv(),
+    });
+  } catch (err) {
+    isChecking = false;
+    appendLog(`[ERROR] 启动 Node 失败: ${err.message}`);
+    renderStatusBar(latestSnapshot);
+    postPanelState();
+    return;
+  }
+
+  const pipeLines = (chunk) => {
+    const text = chunk.toString('utf8');
+    for (const raw of text.split(/\r?\n/)) {
+      if (raw.length > 0) appendLog(raw);
     }
+    postPanelState();
+  };
 
-    const repoPath = resolveRepoPath();
-    if (!repoPath) {
-      const msg = '未找到 Antigravity-third-party-API 仓库目录。请在设置中配置 antigravityPatch.repoPath。';
-      vscode.window.showErrorMessage(msg, '打开设置').then((btn) => {
-        if (btn === '打开设置') {
-          vscode.commands.executeCommand('workbench.action.openSettings', 'antigravityPatch.repoPath');
-        }
-      });
-      resolve(false);
-      return;
-    }
-
-    const configuredResources = String(getConfig().get('resourcesPath') || '').trim();
-    const fullArgs = [];
-    const scriptPath =
-      actionKind === 'doctor'
-        ? path.join(repoPath, 'scripts', 'doctor.mjs')
-        : path.join(repoPath, 'scripts', 'deploy.mjs');
-
-    fullArgs.push(scriptPath, ...args);
-    if (configuredResources && (actionKind === 'reinject' || actionKind === 'check' || actionKind === 'restore' || actionKind === 'doctor')) {
-      fullArgs.push('--resources', configuredResources);
-    }
-
-    isRunningAction = true;
-    outputChannel.show(true);
-    log(`>>> Running: node ${fullArgs.join(' ')}`);
-
-    renderStatusBar({
-      ...(latestSnapshot || {}),
-      status: 'patching',
-      proxy: latestSnapshot?.proxy || { online: false },
-    });
-
-    let combinedOutput = '';
-    const nodeExe = resolveNodeExecutable();
-
-    let child;
-    try {
-      child = spawn(nodeExe, fullArgs, {
-        cwd: repoPath,
-        windowsHide: true,
-        env: { ...process.env },
-      });
-    } catch (err) {
-      isRunningAction = false;
-      const errMsg = `无法启动 node: ${err.message}`;
-      log(`[ERROR] ${errMsg}`);
-      const prev = readPersistedState(context);
-      await savePersistedState(context, { ...prev, lastStatus: 'failed', lastError: errMsg });
-      latestSnapshot = { ...(latestSnapshot || {}), status: 'failed', lastError: errMsg };
-      renderStatusBar(latestSnapshot);
-      vscode.window.showErrorMessage(errMsg);
-      resolve(false);
-      return;
-    }
-
-    child.stdout.on('data', (chunk) => {
-      const text = chunk.toString('utf8');
-      combinedOutput += text;
-      outputChannel.append(text);
-    });
-    child.stderr.on('data', (chunk) => {
-      const text = chunk.toString('utf8');
-      combinedOutput += text;
-      outputChannel.append(text);
-    });
-
-    child.on('error', async (err) => {
-      isRunningAction = false;
-      const errMsg = `执行失败: ${err.message}`;
-      log(`[ERROR] ${errMsg}`);
-      const prev = readPersistedState(context);
-      await savePersistedState(context, { ...prev, lastStatus: 'failed', lastError: errMsg });
-      await refreshStatus(context, { force: true });
-      vscode.window.showErrorMessage(errMsg);
-      resolve(false);
-    });
-
-    child.on('close', async (code) => {
-      isRunningAction = false;
-      log(`<<< Exit code: ${code}`);
-      const prev = readPersistedState(context);
-
-      if (code === 0) {
-        lastNotifiedDriftKey = null;
-        if (actionKind === 'reinject') {
-          await savePersistedState(context, {
-            ...prev,
-            lastStatus: 'injected',
-            lastInjectedAt: new Date().toISOString(),
-            lastError: null,
-          });
-          fileDigestCache.clear();
-          await refreshStatus(context, { force: true });
-          const btn = await vscode.window.showInformationMessage(
-            '补丁重新注入成功！请重启 Antigravity 以加载更新后的内核与语言服务器。',
-            '重新加载窗口',
-            '查看日志',
-          );
-          if (btn === '重新加载窗口') {
-            vscode.commands.executeCommand('workbench.action.reloadWindow');
-          } else if (btn === '查看日志') {
-            outputChannel.show(true);
-          }
-        } else if (actionKind === 'restore') {
-          await savePersistedState(context, { ...prev, lastStatus: 'unpatched', lastError: null });
-          fileDigestCache.clear();
-          await refreshStatus(context, { force: true });
-          vscode.window.showInformationMessage('已还原 Antigravity 官方原厂文件。请重启客户端。');
-        } else {
-          await refreshStatus(context, { force: true });
-          vscode.window.showInformationMessage(
-            actionKind === 'doctor' ? '健康诊断完成，详情已输出到日志面板。' : '只读兼容性预检通过。',
-            '查看日志',
-          ).then((btn) => {
-            if (btn === '查看日志') outputChannel.show(true);
-          });
-        }
-        resolve(true);
-        return;
-      }
-
-      const trimmedErr = combinedOutput.trim().split(/\r?\n/).slice(-3).join(' | ') || `Exit code ${code}`;
-      const isLocked = /EBUSY|EPERM|EACCES|DEPLOY_LOCKED|being used by another process|另一个进程/i.test(combinedOutput);
-
-      await savePersistedState(context, {
-        ...prev,
-        lastStatus: 'failed',
-        lastError: trimmedErr.slice(0, 300),
-      });
-      await refreshStatus(context, { force: true });
-      if (latestSnapshot) {
-        latestSnapshot.status = 'failed';
-        latestSnapshot.lastError = trimmedErr.slice(0, 300);
-        renderStatusBar(latestSnapshot);
-      }
-
-      if (isLocked && process.platform === 'win32') {
-        const btn = await vscode.window.showErrorMessage(
-          '注入被占用阻止（Antigravity 或 language_server.exe 正在运行）。可使用外部脚本 repatch.bat 自动关闭、重注并重启。',
-          '启动外部重启重注',
-          '查看日志',
-        );
-        if (btn === '启动外部重启重注') {
-          await runExternalRepatch(context);
-        } else if (btn === '查看日志') {
-          outputChannel.show(true);
-        }
-      } else {
-        vscode.window.showErrorMessage(`操作失败: ${trimmedErr.slice(0, 180)}`, '查看日志').then((btn) => {
-          if (btn === '查看日志') outputChannel.show(true);
-        });
-      }
-      resolve(false);
-    });
+  child.stdout.on('data', pipeLines);
+  child.stderr.on('data', pipeLines);
+  child.on('error', (err) => {
+    isChecking = false;
+    appendLog(`[ERROR] 预检执行失败: ${err.message}`);
+    renderStatusBar(latestSnapshot);
+    postPanelState();
+  });
+  child.on('close', (code) => {
+    isChecking = false;
+    appendLog(code === 0 ? '预检完成：通过 (exit 0)' : `预检结束：未通过 (exit ${code})`);
+    refreshStatus({ clearCache: true });
   });
 }
 
-async function runExternalRepatch() {
+async function repatchAndRestart() {
   const repoPath = resolveRepoPath();
   if (!repoPath) {
     vscode.window.showErrorMessage('未找到仓库目录，无法启动外部重注脚本。');
@@ -737,19 +546,23 @@ async function runExternalRepatch() {
       vscode.window.showErrorMessage(`未找到 ${batPath}`);
       return;
     }
-    const confirm = await vscode.window.showWarningMessage(
-      '外部重注脚本 repatch.bat 将自动关闭当前 Antigravity 与 language_server 进程、重新注入补丁并自动重启客户端。是否继续？',
-      { modal: true },
-      '确定重启并重注',
-    );
-    if (confirm !== '确定重启并重注') return;
 
-    log(`Launching detached external repatch: ${batPath}`);
+    const choice = await vscode.window.showWarningMessage(
+      '将以独立外部进程启动 repatch.bat：自动关闭当前 Antigravity、校验备份与回滚保护、重新注入补丁并重启客户端。是否继续？',
+      { modal: true },
+      '确定重注并重启',
+    );
+    if (choice !== '确定重注并重启') return;
+
+    appendLog(`启动独立外部进程: ${batPath}`);
+    postPanelState();
+
     const child = spawn('cmd.exe', ['/c', 'start', '""', batPath], {
       cwd: repoPath,
       detached: true,
       stdio: 'ignore',
       windowsHide: false,
+      env: buildCleanEnv(),
     });
     child.unref();
     return;
@@ -762,143 +575,378 @@ async function runExternalRepatch() {
   );
   if (btn === '复制命令') {
     await vscode.env.clipboard.writeText(cmd);
-    vscode.window.showInformationMessage('命令已复制到剪贴板。');
   }
 }
 
-async function showMenu(context) {
-  const snapshot = await refreshStatus(context, { force: true });
-  const meta = statusMeta(snapshot.status);
-
-  const items = [
-    {
-      label: `${meta.icon} 状态: ${meta.label}`,
-      description: snapshot.version ? `Antigravity ${snapshot.version}` : '版本未识别',
-      detail: snapshot.driftReason || snapshot.lastError || (snapshot.resourcesPath ? `resources: ${snapshot.resourcesPath}` : '未找到安装目录'),
-      kind: vscode.QuickPickItemKind.Default,
-      action: 'refresh',
-    },
-    {
-      label: `${snapshot.proxy?.online ? '$(pass-filled)' : '$(circle-outline)'} 本地代理: ${snapshot.proxy?.online ? '在线' : '未连接'}`,
-      description: snapshot.proxy?.url || 'http://127.0.0.1:45099/health',
-      detail: snapshot.proxy?.online ? '健康检查响应正常' : (snapshot.proxy?.error || '未检测到运行中的本地回环代理'),
-      action: 'refresh',
-    },
-    {
-      label: '$(file-binary) Language Server',
-      description: snapshot.binary ? modeLabel(snapshot.binary.mode) : '未找到 language_server.exe',
-      detail: snapshot.binary
-        ? `${snapshot.binary.path} · ${formatBytes(snapshot.binary.size)} · SHA256:${snapshot.binary.sha256.slice(0, 12)}`
-        : '非 Windows 或未包含 bin/language_server.exe',
-      action: 'refresh',
-    },
-    {
-      label: '$(archive) 原厂备份与上次注入',
-      description: snapshot.backupExists ? '备份已就绪' : '无有效备份',
-      detail: `上次注入: ${formatTime(snapshot.lastInjectedAt)}${snapshot.backupDir ? ` · ${snapshot.backupDir}` : ''}`,
-      action: 'refresh',
-    },
-    { label: '操作', kind: vscode.QuickPickItemKind.Separator },
-    {
-      label: '$(rocket) 一键重新注入补丁',
-      description: 'node scripts/deploy.mjs --patch-language-server',
-      detail: '就地执行非破坏性增量重注，并实时输出日志',
-      action: 'reinject',
-    },
-    {
-      label: '$(debug-restart) 外部脚本关闭重启并重注',
-      description: process.platform === 'win32' ? 'repatch.bat' : '复制终端重注命令',
-      detail: '当 language_server.exe 被占用锁定时推荐使用',
-      action: 'reinjectExternal',
-    },
-    {
-      label: '$(checklist) 只读兼容性预检',
-      description: 'node scripts/deploy.mjs --check --patch-language-server',
-      action: 'check',
-    },
-    {
-      label: '$(pulse) 运行健康诊断 (doctor)',
-      description: 'node scripts/doctor.mjs',
-      action: 'doctor',
-    },
-    {
-      label: '$(refresh) 刷新状态',
-      action: 'refresh',
-    },
-    {
-      label: '$(history) 还原官方原厂文件 (--restore)',
-      action: 'restore',
-    },
-    {
-      label: '$(output) 查看补丁日志',
-      action: 'output',
-    },
-    {
-      label: '$(file-code) 打开模型配置 (hermes_models.yaml)',
-      action: 'openConfig',
-    },
-    {
-      label: '$(gear) 插件设置',
-      action: 'settings',
-    },
-  ];
-
-  const picked = await vscode.window.showQuickPick(items, {
-    title: 'Antigravity Third-Party API 状态与重注',
-    placeHolder: '查看当前补丁/代理状态或选择操作',
-  });
-  if (!picked || !picked.action) return;
-
-  switch (picked.action) {
-    case 'reinject':
-      await runDeployCommand(context, ['--patch-language-server'], 'reinject');
-      break;
-    case 'reinjectExternal':
-      await runExternalRepatch();
-      break;
-    case 'check':
-      await runDeployCommand(context, ['--check', '--patch-language-server'], 'check');
-      break;
-    case 'doctor':
-      await runDeployCommand(context, [], 'doctor');
-      break;
-    case 'restore': {
-      const confirm = await vscode.window.showWarningMessage(
-        '确认从外置备份还原 Antigravity 官方原厂文件？',
-        { modal: true },
-        '确定还原',
-      );
-      if (confirm === '确定还原') {
-        await runDeployCommand(context, ['--restore'], 'restore');
-      }
-      break;
+function getWebviewHtml(nonce) {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+  <title>Antigravity Third-Party API 注入状态</title>
+  <style nonce="${nonce}">
+    :root {
+      --bg: #111114;
+      --bg-elevated: rgba(255, 255, 255, 0.045);
+      --bg-subtle: rgba(255, 255, 255, 0.025);
+      --bg-hover: rgba(255, 255, 255, 0.075);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f4f4f5;
+      --text-muted: rgba(244, 244, 245, 0.62);
+      --text-faint: rgba(244, 244, 245, 0.38);
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.12);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.14);
+      --radius: 14px;
+      --radius-md: 10px;
+      --radius-sm: 7px;
     }
-    case 'output':
-      outputChannel.show(true);
-      break;
-    case 'openConfig':
-      await openModelsConfig();
-      break;
-    case 'settings':
-      await vscode.commands.executeCommand('workbench.action.openSettings', 'antigravityPatch');
-      break;
-    case 'refresh':
-    default:
-      await refreshStatus(context, { force: true });
-      break;
-  }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .shell {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 18px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+    }
+    .title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .pill.active {
+      background: var(--success-soft);
+      color: var(--success);
+      border-color: rgba(34, 197, 94, 0.28);
+    }
+    .pill.inactive {
+      background: var(--warning-soft);
+      color: var(--warning);
+      border-color: rgba(245, 158, 11, 0.32);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: currentColor;
+    }
+    .reason {
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      background: var(--warning-soft);
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      color: #fde68a;
+      font-size: 12px;
+    }
+    .reason.hidden { display: none; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 560px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      padding: 13px 15px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+    }
+    .card-label {
+      font-size: 11px;
+      color: var(--text-faint);
+      margin-bottom: 5px;
+    }
+    .card-value {
+      font-size: 13px;
+      font-weight: 500;
+      word-break: break-all;
+    }
+    .card-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 4px;
+      word-break: break-all;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 9px;
+    }
+    button {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 8px 14px;
+      font: inherit;
+      font-weight: 500;
+      color: var(--text);
+      background: var(--bg-elevated);
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover:not(:disabled) { background: var(--bg-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .log-box {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: #0b0b0e;
+      overflow: hidden;
+    }
+    .log-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    pre {
+      margin: 0;
+      padding: 12px;
+      max-height: 280px;
+      overflow: auto;
+      font: 11.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d4d4d8;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="header">
+      <div>
+        <div class="title">Antigravity Third-Party API</div>
+        <div class="subtitle">独立于 app.asar 的补丁状态监控与外部重注面板</div>
+      </div>
+      <div id="statusPill" class="pill inactive">
+        <span class="dot"></span>
+        <span id="statusText">检查中...</span>
+      </div>
+    </div>
+
+    <div id="reasonBox" class="reason hidden"></div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-label">部署目标</div>
+        <div id="targetValue" class="card-value">-</div>
+        <div id="targetMeta" class="card-meta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">备份状态</div>
+        <div id="backupValue" class="card-value">-</div>
+        <div id="backupMeta" class="card-meta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">language_server 标记</div>
+        <div id="lsValue" class="card-value">-</div>
+        <div id="lsMeta" class="card-meta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">app.asar 与仓库</div>
+        <div id="asarValue" class="card-value">-</div>
+        <div id="repoMeta" class="card-meta">-</div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btnCheck" type="button">只读兼容性预检</button>
+      <button id="btnRepatch" class="primary" type="button">一键重注并重启</button>
+      <button id="btnRefresh" type="button">刷新状态</button>
+    </div>
+
+    <div class="log-box">
+      <div class="log-head">
+        <span>输出日志</span>
+        <span id="checkedAt">-</span>
+      </div>
+      <pre id="logOutput">暂无日志输出。</pre>
+    </div>
+  </div>
+
+  <script nonce="${nonce}">
+    const vscode = acquireVsCodeApi();
+    const statusPill = document.getElementById('statusPill');
+    const statusText = document.getElementById('statusText');
+    const reasonBox = document.getElementById('reasonBox');
+    const targetValue = document.getElementById('targetValue');
+    const targetMeta = document.getElementById('targetMeta');
+    const backupValue = document.getElementById('backupValue');
+    const backupMeta = document.getElementById('backupMeta');
+    const lsValue = document.getElementById('lsValue');
+    const lsMeta = document.getElementById('lsMeta');
+    const asarValue = document.getElementById('asarValue');
+    const repoMeta = document.getElementById('repoMeta');
+    const logOutput = document.getElementById('logOutput');
+    const checkedAt = document.getElementById('checkedAt');
+    const btnCheck = document.getElementById('btnCheck');
+    const btnRepatch = document.getElementById('btnRepatch');
+    const btnRefresh = document.getElementById('btnRefresh');
+
+    function fmtBytes(bytes) {
+      if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return '-';
+      if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return bytes + ' B';
+    }
+
+    function fmtMarker(binary) {
+      if (!binary) return '未找到';
+      if (binary.mode === 'fixed') return '已修补 (localhost:45099)';
+      if (binary.mode === 'dynamic') return '原厂未修补 (Cloud Code)';
+      return '未知 / 非标准布局';
+    }
+
+    btnCheck.addEventListener('click', () => vscode.postMessage({ type: 'check' }));
+    btnRepatch.addEventListener('click', () => vscode.postMessage({ type: 'repatch' }));
+    btnRefresh.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+
+    window.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== 'state') return;
+      const s = msg.snapshot;
+      const busy = Boolean(msg.busy);
+
+      btnCheck.disabled = busy;
+      btnRefresh.disabled = busy;
+
+      if (s) {
+        const isActive = s.status === 'active';
+        statusPill.className = 'pill ' + (isActive ? 'active' : 'inactive');
+        statusText.textContent = busy ? '预检中...' : (s.statusLabel || (isActive ? '已生效' : '未生效或已被更新覆盖'));
+
+        if (s.reason) {
+          reasonBox.textContent = s.reason;
+          reasonBox.classList.remove('hidden');
+        } else {
+          reasonBox.textContent = '';
+          reasonBox.classList.add('hidden');
+        }
+
+        targetValue.textContent = s.version ? 'Antigravity ' + s.version : '版本未识别';
+        targetMeta.textContent = s.resourcesPath || '未找到 resources 目录';
+
+        backupValue.textContent = s.backupExists ? '已验证存在' : '缺失';
+        backupMeta.textContent = s.backupDir || '无备份路径';
+
+        lsValue.textContent = fmtMarker(s.binary);
+        lsMeta.textContent = s.binary
+          ? fmtBytes(s.binary.size) + ' · SHA256 ' + s.binary.sha256.slice(0, 12)
+          : '未检测到 language_server';
+
+        asarValue.textContent = s.archive
+          ? fmtBytes(s.archive.size) + ' · SHA256 ' + s.archive.sha256.slice(0, 12)
+          : '未找到 app.asar';
+        repoMeta.textContent = s.repoPath ? '仓库: ' + s.repoPath : '未找到仓库目录';
+
+        checkedAt.textContent = s.checkedAt ? new Date(s.checkedAt).toLocaleTimeString() : '-';
+      }
+
+      if (Array.isArray(msg.logs) && msg.logs.length > 0) {
+        logOutput.textContent = msg.logs.join('\n');
+        logOutput.scrollTop = logOutput.scrollHeight;
+      } else {
+        logOutput.textContent = '暂无日志输出。';
+      }
+    });
+
+    vscode.postMessage({ type: 'ready' });
+  </script>
+</body>
+</html>`;
 }
 
-async function openModelsConfig() {
-  if (!safeExists(DEFAULT_MODELS_FILE)) {
-    vscode.window.showInformationMessage(`未找到配置文件：${DEFAULT_MODELS_FILE}`);
+function openPanel() {
+  if (panel) {
+    panel.reveal(vscode.ViewColumn.One);
+    refreshStatus({ clearCache: true });
     return;
   }
-  const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(DEFAULT_MODELS_FILE));
-  await vscode.window.showTextDocument(doc);
+
+  panel = vscode.window.createWebviewPanel(
+    'antigravityPatchPanel',
+    'Antigravity API 状态',
+    vscode.ViewColumn.One,
+    {
+      enableScripts: true,
+      retainContextWhenHidden: false,
+    },
+  );
+
+  const nonce = randomBytes(16).toString('base64');
+  panel.webview.html = getWebviewHtml(nonce);
+
+  panel.webview.onDidReceiveMessage((msg) => {
+    if (!msg || typeof msg.type !== 'string') return;
+    if (msg.type === 'ready' || msg.type === 'refresh') {
+      refreshStatus({ clearCache: true });
+    } else if (msg.type === 'check') {
+      runPreflightCheck();
+    } else if (msg.type === 'repatch') {
+      repatchAndRestart();
+    }
+  });
+
+  panel.onDidDispose(() => {
+    panel = undefined;
+  });
+
+  refreshStatus({ clearCache: true });
 }
 
-function schedulePeriodicChecks(context) {
+function schedulePeriodicChecks() {
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = undefined;
@@ -906,7 +954,7 @@ function schedulePeriodicChecks(context) {
   const minutes = Number(getConfig().get('checkIntervalMinutes') ?? 5);
   if (Number.isFinite(minutes) && minutes > 0) {
     pollTimer = setInterval(() => {
-      refreshStatus(context, { allowNotify: true }).catch((err) => log(`Periodic check error: ${err.message}`));
+      refreshStatus({ allowNotify: true });
     }, Math.max(1, minutes) * 60 * 1000);
   }
 }
@@ -914,55 +962,33 @@ function schedulePeriodicChecks(context) {
 function activate(context) {
   outputChannel = vscode.window.createOutputChannel('Antigravity Third-Party API');
   statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  statusBarItem.command = 'antigravityPatch.showMenu';
+  statusBarItem.command = 'antigravityPatch.openPanel';
   statusBarItem.text = '$(sync~spin) AG: 检查中...';
   statusBarItem.show();
 
   context.subscriptions.push(
     outputChannel,
     statusBarItem,
-    vscode.commands.registerCommand('antigravityPatch.showMenu', () => showMenu(context)),
-    vscode.commands.registerCommand('antigravityPatch.checkStatus', () => refreshStatus(context, { force: true, allowNotify: true })),
-    vscode.commands.registerCommand('antigravityPatch.reinject', () => runDeployCommand(context, ['--patch-language-server'], 'reinject')),
-    vscode.commands.registerCommand('antigravityPatch.reinjectExternal', () => runExternalRepatch()),
-    vscode.commands.registerCommand('antigravityPatch.runCheck', () => runDeployCommand(context, ['--check', '--patch-language-server'], 'check')),
-    vscode.commands.registerCommand('antigravityPatch.runDoctor', () => runDeployCommand(context, [], 'doctor')),
-    vscode.commands.registerCommand('antigravityPatch.restore', async () => {
-      const confirm = await vscode.window.showWarningMessage(
-        '确认从外置备份还原 Antigravity 官方原厂文件？',
-        { modal: true },
-        '确定还原',
-      );
-      if (confirm === '确定还原') {
-        await runDeployCommand(context, ['--restore'], 'restore');
-      }
+    vscode.commands.registerCommand('antigravityPatch.openPanel', () => openPanel()),
+    vscode.commands.registerCommand('antigravityPatch.refresh', () => refreshStatus({ clearCache: true, allowNotify: true })),
+    vscode.commands.registerCommand('antigravityPatch.runCheck', () => {
+      openPanel();
+      runPreflightCheck();
     }),
-    vscode.commands.registerCommand('antigravityPatch.openOutput', () => outputChannel.show(true)),
-    vscode.commands.registerCommand('antigravityPatch.openConfig', () => openModelsConfig()),
+    vscode.commands.registerCommand('antigravityPatch.repatchAndRestart', () => repatchAndRestart()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('antigravityPatch')) {
-        schedulePeriodicChecks(context);
-        refreshStatus(context, { force: true }).catch((err) => log(`Config refresh error: ${err.message}`));
+        schedulePeriodicChecks();
+        refreshStatus({ clearCache: true });
       }
     }),
     vscode.window.onDidChangeWindowState((state) => {
-      if (state.focused) {
-        refreshStatus(context, { allowNotify: true }).catch((err) => log(`Focus check error: ${err.message}`));
-      }
+      if (state.focused) refreshStatus({ allowNotify: true });
     }),
   );
 
-  schedulePeriodicChecks(context);
-
-  const autoCheck = Boolean(getConfig().get('autoCheckOnStartup'));
-  if (autoCheck) {
-    refreshStatus(context, { allowNotify: true }).catch((err) => {
-      log(`Startup check failed: ${err.message}`);
-    });
-  } else {
-    statusBarItem.text = '$(circle-outline) AG: 待检查';
-    statusBarItem.tooltip = '点击查看 Antigravity Third-Party API 状态与操作菜单';
-  }
+  schedulePeriodicChecks();
+  refreshStatus({ allowNotify: true });
 }
 
 function deactivate() {
@@ -975,4 +1001,11 @@ function deactivate() {
 module.exports = {
   activate,
   deactivate,
+  _internal: {
+    buildCleanEnv,
+    resolveNodeBinary,
+    inspectStatus,
+    markerLabel,
+    getWebviewHtml,
+  },
 };
