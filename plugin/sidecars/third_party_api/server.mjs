@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { startDockInjector } from './dock_injector.mjs';
 
 const require = createRequire(import.meta.url);
 let rawFs = fs;
@@ -30,6 +31,8 @@ const digestCache = new Map();
 
 let isChecking = false;
 let logLines = [];
+let dockInjector = null;
+let lastSnapshot = null;
 
 function installEpipeGuard() {
   process.stdout?.on?.('error', (err) => {
@@ -306,6 +309,7 @@ export function inspectStatus(options = {}) {
 
   if (!resourcesPath) {
     snapshot.reason = '未找到 Antigravity Desktop resources 目录';
+    lastSnapshot = snapshot;
     return snapshot;
   }
 
@@ -368,24 +372,33 @@ export function inspectStatus(options = {}) {
     snapshot.reason = '未检测到有效补丁状态记录 (state.json)';
   }
 
+  lastSnapshot = snapshot;
   return snapshot;
 }
 
 function buildPayload(options = {}) {
+  const snapshot = options.useCached && lastSnapshot ? lastSnapshot : inspectStatus(options);
   return {
     ok: true,
-    snapshot: inspectStatus(options),
+    snapshot,
     busy: isChecking,
+    dockStatus: dockInjector?.status?.() || 'standalone',
     logs: logLines.slice(-150),
   };
 }
 
+function pushDockState(overridePayload = null, notice = '') {
+  if (dockInjector?.pushState) {
+    void dockInjector.pushState(overridePayload || buildPayload({ useCached: true }), notice);
+  }
+}
+
 function startPreflightCheck() {
-  if (isChecking) return buildPayload();
+  if (isChecking) return buildPayload({ useCached: true });
   const repoPath = resolveRepoPath();
   if (!repoPath) {
     appendLog('[ERROR] 未找到 Antigravity-third-party-API 仓库目录。');
-    return { ...buildPayload(), ok: false, error: '未找到仓库目录' };
+    return { ...buildPayload({ useCached: true }), ok: false, error: '未找到仓库目录' };
   }
 
   const deployScript = path.join(repoPath, 'scripts', 'deploy.mjs');
@@ -393,6 +406,7 @@ function startPreflightCheck() {
   isChecking = true;
   logLines = [];
   appendLog(`执行只读兼容性预检: ${path.basename(nodeBin)} scripts/deploy.mjs --check --patch-language-server`);
+  pushDockState(buildPayload({ useCached: true }), '正在执行只读兼容性预检…');
 
   let child;
   try {
@@ -404,14 +418,21 @@ function startPreflightCheck() {
   } catch (err) {
     isChecking = false;
     appendLog(`[ERROR] 启动 Node 失败: ${err.message}`);
-    return { ...buildPayload(), ok: false, error: err.message };
+    const payload = { ...buildPayload({ useCached: true }), ok: false, error: err.message };
+    pushDockState(payload, `启动 Node 失败: ${err.message}`);
+    return payload;
   }
 
   const pipeLines = (chunk) => {
     const text = chunk.toString('utf8');
+    let added = false;
     for (const raw of text.split(/\r?\n/)) {
-      if (raw.length > 0) appendLog(raw);
+      if (raw.length > 0) {
+        appendLog(raw);
+        added = true;
+      }
     }
+    if (added) pushDockState(buildPayload({ useCached: true }));
   };
 
   child.stdout.on('data', pipeLines);
@@ -419,28 +440,30 @@ function startPreflightCheck() {
   child.on('error', (err) => {
     isChecking = false;
     appendLog(`[ERROR] 预检执行失败: ${err.message}`);
+    pushDockState(buildPayload({ useCached: true }), `预检失败: ${err.message}`);
   });
   child.on('close', (code) => {
     isChecking = false;
     appendLog(code === 0 ? '预检完成：通过 (exit 0)' : `预检结束：未通过 (exit ${code})`);
     digestCache.clear();
+    pushDockState(buildPayload(), code === 0 ? '只读预检通过' : `预检未通过 (exit ${code})`);
   });
 
-  return buildPayload();
+  return buildPayload({ useCached: true });
 }
 
 function launchDetachedRepatch() {
   const repoPath = resolveRepoPath();
   if (!repoPath) {
     appendLog('[ERROR] 未找到仓库目录，无法启动外部重注脚本。');
-    return { ...buildPayload(), ok: false, error: '未找到仓库目录' };
+    return { ...buildPayload({ useCached: true }), ok: false, error: '未找到仓库目录' };
   }
 
   if (process.platform === 'win32') {
     const batPath = path.join(repoPath, 'repatch.bat');
     if (!safeExists(batPath)) {
       appendLog(`[ERROR] 未找到 ${batPath}`);
-      return { ...buildPayload(), ok: false, error: '未找到 repatch.bat' };
+      return { ...buildPayload({ useCached: true }), ok: false, error: '未找到 repatch.bat' };
     }
     appendLog(`启动独立外部进程: ${batPath}`);
     const child = spawn('cmd.exe', ['/c', 'start', '""', batPath], {
@@ -452,7 +475,7 @@ function launchDetachedRepatch() {
     });
     child.unref();
     return {
-      ...buildPayload(),
+      ...buildPayload({ useCached: true }),
       launched: true,
       message: '已启动独立外部窗口执行 repatch.bat，Antigravity 将自动关闭、重注并重启。',
     };
@@ -460,7 +483,7 @@ function launchDetachedRepatch() {
 
   const cmd = `cd "${repoPath}" && node scripts/deploy.mjs --patch-language-server`;
   appendLog(`当前平台请在关闭 Antigravity 后手动执行: ${cmd}`);
-  return { ...buildPayload(), launched: false, command: cmd, message: `请先完全关闭 Antigravity，再运行：${cmd}` };
+  return { ...buildPayload({ useCached: true }), launched: false, command: cmd, message: `请先完全关闭 Antigravity，再运行：${cmd}` };
 }
 
 function loadUiHtml() {
@@ -475,6 +498,28 @@ async function handleApi(route, method) {
   return { ok: false, error: `Unknown route: ${method} ${route}` };
 }
 
+function initDockInjector() {
+  dockInjector = startDockInjector({
+    getState: async () => buildPayload(),
+    onAction: async (payload) => {
+      if (payload.type === 'refresh') return buildPayload({ clearCache: true });
+      if (payload.type === 'check') return startPreflightCheck();
+      if (payload.type === 'repatch') return launchDetachedRepatch();
+      return null;
+    },
+  });
+
+  const cleanup = () => {
+    if (dockInjector) {
+      Promise.resolve(dockInjector.stop()).finally(() => process.exit(0));
+    } else {
+      process.exit(0);
+    }
+  };
+  process.once('SIGINT', cleanup);
+  process.once('SIGTERM', cleanup);
+}
+
 async function startSidecar() {
   installEpipeGuard();
   const { SidecarApp } = await import('sidecar_sdk');
@@ -487,6 +532,11 @@ async function startSidecar() {
   app.api('/api/repatch', async () => handleApi('/api/repatch', 'POST'), 'POST');
 
   await app.run();
+  // Warm status cache asynchronously after HTTP listener is up, then start CDP dock injector.
+  setImmediate(() => {
+    try { inspectStatus(); } catch {}
+    initDockInjector();
+  });
 }
 
 function startStandalone(port = 45199) {
@@ -509,6 +559,10 @@ function startStandalone(port = 45199) {
   });
   server.listen(port, '127.0.0.1', () => {
     console.log(`[third-party-api] standalone listening on http://127.0.0.1:${port}`);
+    setImmediate(() => {
+      try { inspectStatus(); } catch {}
+      initDockInjector();
+    });
   });
 }
 
