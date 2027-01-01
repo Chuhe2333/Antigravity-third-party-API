@@ -188,18 +188,6 @@ npm run ext:uninstall
 
 注册后重启或重载 Antigravity 窗口，即可在右下角状态栏看到 `AG: 已注入 / 需重注 / 未注入`，点击打开状态详情与快捷操作菜单。可在设置中搜索 `antigravityPatch` 自定义仓库路径、代理地址与检查周期。
 
-对于 **Antigravity 2.0** 用户，仓库同时提供原生 Aux Pane 插件（`plugin/`，零依赖 sidecar 后端，详见 [`plugin/README.md`](plugin/README.md)）：
-
-```bash
-# 注册原生插件到 ~/.gemini/config/plugins/antigravity-third-party-api（默认链接，可加 --copy）
-npm run plugin:install
-
-# 卸载原生插件
-npm run plugin:uninstall
-```
-
-注册后重启 Antigravity 2.0，即可在 **Plugins** 页面及右侧 **Aux Pane → API 注入管理** 查看实时补丁状态、代理健康度与操作日志。
-
 ---
 
 ## 目录结构
@@ -221,7 +209,6 @@ Antigravity-third-party-API/
 │   └── __tests__/                              # Vitest 单元测试与隔离夹具部署测试
 ├── dist/                                       # 预编译 JS 产物
 ├── extension/                                  # 零依赖状态栏监控与一键重注插件
-├── plugin/                                     # Antigravity 2.0 原生 Aux Pane 注入管理插件
 ├── scripts/                                    # 注入、诊断、扩展注册与升级预检脚本
 └── docs/                                       # 专题使用文档
 ```

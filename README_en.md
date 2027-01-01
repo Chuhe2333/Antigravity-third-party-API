@@ -124,18 +124,6 @@ npm run ext:uninstall
 
 Reload or restart Antigravity to activate the status bar indicator. Click it to view binary/backup details or run actions, and search `antigravityPatch` in Settings to customize repo path, proxy URL, or check interval.
 
-For **Antigravity 2.0**, the repository also ships a native Aux Pane plugin (`plugin/`, zero-dependency sidecar backend; see [`plugin/README.md`](plugin/README.md)):
-
-```bash
-# Register into ~/.gemini/config/plugins/antigravity-third-party-api (links by default; pass --copy to copy)
-npm run plugin:install
-
-# Uninstall native plugin
-npm run plugin:uninstall
-```
-
-Restart Antigravity 2.0 to load it in **Plugins** and the right-hand **Aux Pane**.
-
 ---
 
 ## Documentation

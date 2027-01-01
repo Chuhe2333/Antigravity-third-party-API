@@ -30,9 +30,7 @@
     "patch:check": "node scripts/deploy.mjs --check",
     "patch:restore": "node scripts/deploy.mjs --restore",
     "ext:install": "node scripts/install-extension.mjs",
-    "ext:uninstall": "node scripts/install-extension.mjs --uninstall",
-    "plugin:install": "node scripts/install-plugin.mjs",
-    "plugin:uninstall": "node scripts/install-plugin.mjs --uninstall"
+    "ext:uninstall": "node scripts/install-extension.mjs --uninstall"
   },
   "dependencies": {
     "chrome-devtools-mcp": "^1.12.0",
