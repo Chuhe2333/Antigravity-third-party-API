@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+  <title>Third-Party API 状态</title>
+  <style>
+    :root {
+      --bg: #111114;
+      --bg-elevated: rgba(255, 255, 255, 0.045);
+      --bg-subtle: rgba(255, 255, 255, 0.025);
+      --bg-hover: rgba(255, 255, 255, 0.075);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f4f4f5;
+      --text-muted: rgba(244, 244, 245, 0.62);
+      --text-faint: rgba(244, 244, 245, 0.38);
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.12);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.14);
+      --radius: 14px;
+      --radius-md: 10px;
+      --radius-sm: 7px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .shell {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 14px 16px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .subtitle {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .pill.active {
+      background: var(--success-soft);
+      color: var(--success);
+      border-color: rgba(34, 197, 94, 0.28);
+    }
+    .pill.inactive {
+      background: var(--warning-soft);
+      color: var(--warning);
+      border-color: rgba(245, 158, 11, 0.32);
+    }
+    .dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 999px;
+      background: currentColor;
+    }
+    .banner {
+      padding: 9px 12px;
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      background: var(--warning-soft);
+      color: #fde68a;
+    }
+    .banner.info {
+      border-color: rgba(59, 130, 246, 0.32);
+      background: rgba(59, 130, 246, 0.14);
+      color: #bfdbfe;
+    }
+    .banner.hidden { display: none; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    @media (max-width: 480px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      padding: 12px 13px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+    }
+    .card-label {
+      font-size: 11px;
+      color: var(--text-faint);
+      margin-bottom: 4px;
+    }
+    .card-value {
+      font-size: 12.5px;
+      font-weight: 500;
+      word-break: break-all;
+    }
+    .card-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      word-break: break-all;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 7px 12px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text);
+      background: var(--bg-elevated);
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover:not(:disabled) { background: var(--bg-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .log-box {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: #0b0b0e;
+      overflow: hidden;
+    }
+    .log-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    pre {
+      margin: 0;
+      padding: 11px;
+      max-height: 260px;
+      overflow: auto;
+      font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d4d4d8;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="header">
+      <div>
+        <div class="title">Third-Party API 状态</div>
+        <div class="subtitle">独立于 app.asar 的原生侧栏面板</div>
+      </div>
+      <div id="statusPill" class="pill inactive">
+        <span class="dot"></span>
+        <span id="statusText">检查中...</span>
+      </div>
+    </div>
+
+    <div id="reasonBox" class="banner hidden"></div>
+    <div id="noticeBox" class="banner info hidden"></div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="card-label">部署目标</div>
+        <div id="targetValue" class="card-value">-</div>
+        <div id="targetMeta" class="card-meta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">备份状态</div>
+        <div id="backupValue" class="card-value">-</div>
+        <div id="backupMeta" class="card-meta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">language_server 标记</div>
+        <div id="lsValue" class="card-value">-</div>
+        <div id="lsMeta" class="card-meta">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">app.asar 与仓库</div>
+        <div id="asarValue" class="card-value">-</div>
+        <div id="repoMeta" class="card-meta">-</div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="btnCheck" type="button">只读兼容性预检</button>
+      <button id="btnRepatch" class="primary" type="button">一键重注并重启</button>
+      <button id="btnRefresh" type="button">刷新状态</button>
+    </div>
+
+    <div class="log-box">
+      <div class="log-head">
+        <span>输出日志</span>
+        <span id="checkedAt">-</span>
+      </div>
+      <pre id="logOutput">暂无日志输出。</pre>
+    </div>
+  </div>
+
+  <script>
+    const statusPill = document.getElementById('statusPill');
+    const statusText = document.getElementById('statusText');
+    const reasonBox = document.getElementById('reasonBox');
+    const noticeBox = document.getElementById('noticeBox');
+    const targetValue = document.getElementById('targetValue');
+    const targetMeta = document.getElementById('targetMeta');
+    const backupValue = document.getElementById('backupValue');
+    const backupMeta = document.getElementById('backupMeta');
+    const lsValue = document.getElementById('lsValue');
+    const lsMeta = document.getElementById('lsMeta');
+    const asarValue = document.getElementById('asarValue');
+    const repoMeta = document.getElementById('repoMeta');
+    const logOutput = document.getElementById('logOutput');
+    const checkedAt = document.getElementById('checkedAt');
+    const btnCheck = document.getElementById('btnCheck');
+    const btnRepatch = document.getElementById('btnRepatch');
+    const btnRefresh = document.getElementById('btnRefresh');
+
+    let pollTimer = null;
+
+    function fmtBytes(bytes) {
+      if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return '-';
+      if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return bytes + ' B';
+    }
+
+    function fmtMarker(binary) {
+      if (!binary) return '未找到';
+      if (binary.mode === 'fixed') return '已修补 (localhost:45099)';
+      if (binary.mode === 'dynamic') return '原厂未修补 (Cloud Code)';
+      return '未知 / 非标准布局';
+    }
+
+    function showNotice(text) {
+      if (!text) {
+        noticeBox.classList.add('hidden');
+        noticeBox.textContent = '';
+        return;
+      }
+      noticeBox.textContent = text;
+      noticeBox.classList.remove('hidden');
+    }
+
+    function render(data) {
+      if (!data) return;
+      const s = data.snapshot;
+      const busy = Boolean(data.busy);
+      btnCheck.disabled = busy;
+      btnRefresh.disabled = busy;
+
+      if (s) {
+        const isActive = s.status === 'active';
+        statusPill.className = 'pill ' + (isActive ? 'active' : 'inactive');
+        statusText.textContent = busy ? '预检中...' : (s.statusLabel || (isActive ? '已生效' : '未生效或已被更新覆盖'));
+
+        if (s.reason) {
+          reasonBox.textContent = s.reason;
+          reasonBox.classList.remove('hidden');
+        } else {
+          reasonBox.textContent = '';
+          reasonBox.classList.add('hidden');
+        }
+
+        targetValue.textContent = s.version ? 'Antigravity ' + s.version : '版本未识别';
+        targetMeta.textContent = s.resourcesPath || '未找到 resources 目录';
+
+        backupValue.textContent = s.backupExists ? '已验证存在' : '缺失';
+        backupMeta.textContent = s.backupDir || '无备份路径';
+
+        lsValue.textContent = fmtMarker(s.binary);
+        lsMeta.textContent = s.binary
+          ? fmtBytes(s.binary.size) + ' · SHA256 ' + s.binary.sha256.slice(0, 12)
+          : '未检测到 language_server';
+
+        asarValue.textContent = s.archive
+          ? fmtBytes(s.archive.size) + ' · SHA256 ' + s.archive.sha256.slice(0, 12)
+          : '未找到 app.asar';
+        repoMeta.textContent = s.repoPath ? '仓库: ' + s.repoPath : '未找到仓库目录';
+        checkedAt.textContent = s.checkedAt ? new Date(s.checkedAt).toLocaleTimeString() : '-';
+      }
+
+      if (Array.isArray(data.logs) && data.logs.length > 0) {
+        logOutput.textContent = data.logs.join('\n');
+        logOutput.scrollTop = logOutput.scrollHeight;
+      } else {
+        logOutput.textContent = '暂无日志输出。';
+      }
+
+      if (busy && !pollTimer) {
+        pollTimer = setInterval(async () => {
+          const next = await api('/api/status', 'GET');
+          render(next);
+          if (!next.busy && pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+        }, 600);
+      } else if (!busy && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    async function api(url, method) {
+      const res = await fetch(url, { method });
+      return res.json();
+    }
+
+    btnRefresh.addEventListener('click', async () => {
+      showNotice('');
+      render(await api('/api/refresh', 'POST'));
+    });
+
+    btnCheck.addEventListener('click', async () => {
+      showNotice('');
+      render(await api('/api/check', 'POST'));
+    });
+
+    btnRepatch.addEventListener('click', async () => {
+      const ok = window.confirm('将以独立外部进程启动 repatch.bat：自动关闭 Antigravity、校验备份与回滚保护、重新注入补丁并重启客户端。是否继续？');
+      if (!ok) return;
+      const data = await api('/api/repatch', 'POST');
+      render(data);
+      if (data && data.message) showNotice(data.message);
+    });
+
+    api('/api/status', 'GET').then(render);
+  </script>
+</body>
+</html>

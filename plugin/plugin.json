@@ -1,0 +1,6 @@
+{
+  "name": "antigravity-third-party-api",
+  "displayName": "Third-Party API 状态",
+  "version": "1.0.0",
+  "description": "Standalone Antigravity sidecar panel showing live patch status, backup status, language_server marker status, read-only compatibility preflight, and detached re-injection."
+}
