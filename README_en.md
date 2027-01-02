@@ -45,9 +45,25 @@
 
 ## Usage
 
-### AI-Guided Install (Recommended)
+### One-Click Install (Recommended)
 
-GitHub Releases and one-click install scripts are no longer distributed. Paste the prompt below into an AI coding assistant with terminal access (e.g., Claude Code, Codex, Cursor, or Antigravity) to install and patch directly from source:
+Close **Antigravity Desktop** and `language_server` completely first. The script checks Node.js, clones/updates into `~/.antigravity-third-party-api`, builds, and applies the patch (leaving `~/.gemini/antigravity/hermes_models.yaml` and `.env` untouched):
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/install.ps1 | iex
+```
+
+**macOS / Linux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/install.sh | bash
+```
+
+### AI-Guided Install
+
+Paste the prompt below into an AI coding assistant with terminal access (e.g., Claude Code, Codex, Cursor, or Antigravity) to install and patch directly from source:
 
 ```text
 Please install and deploy Antigravity Third-Party API from source (https://github.com/Chuhe2333/Antigravity-third-party-API, branch: main):

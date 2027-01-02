@@ -84,9 +84,25 @@ flowchart TD
 
 ## 使用方式
 
-### 交给 AI 安装（推荐）
+### 一键安装（推荐）
 
-不再提供 GitHub Releases 与一键脚本下载。复制下方提示词发给支持终端执行的 AI 助手（如 Claude Code、Codex、Cursor、Antigravity 等），即可自动从源码安装并注入补丁：
+安装前请先**完全关闭 Antigravity Desktop 与 `language_server` 进程**。脚本会自动安装/校验 Node.js、拉取源码到 `~/.antigravity-third-party-api`、构建并注入补丁（不会覆盖 `~/.gemini/antigravity/hermes_models.yaml` 与 `.env`）：
+
+**Windows（PowerShell）：**
+
+```powershell
+irm https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/install.ps1 | iex
+```
+
+**macOS / Linux：**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chuhe2333/Antigravity-third-party-API/main/install.sh | bash
+```
+
+### 交给 AI 安装
+
+复制下方提示词发给支持终端执行的 AI 助手（如 Claude Code、Codex、Cursor、Antigravity 等），即可自动从源码安装并注入补丁：
 
 ```text
 请帮我从源码安装并部署 Antigravity Third-Party API（https://github.com/Chuhe2333/Antigravity-third-party-API ，分支 main）：
